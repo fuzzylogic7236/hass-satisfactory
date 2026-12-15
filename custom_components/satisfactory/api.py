@@ -48,8 +48,10 @@ class ServerClient:
         login = await self._request(function, data)
         try:
             self.token = login["authenticationToken"]
+            if not isinstance(self.token, str) or not self.token:
+                raise APIError("Unexpected dedicated server response")
             state = (await self._request("QueryServerState"))["serverGameState"]
-            if not isinstance(self.token, str) or not self.token or not isinstance(state, dict):
+            if not isinstance(state, dict):
                 raise APIError("Unexpected dedicated server response")
             return state
         except (KeyError, TypeError) as err:
