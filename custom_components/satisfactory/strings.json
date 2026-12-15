@@ -2,24 +2,78 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect to a Satisfactory server",
-        "description": "Use the dedicated server HTTPS API. FRM is optional and uses the same host.",
+        "title": "Connect to Satisfactory",
+        "description": "Enter a host without http:// or https://. Leave the password blank for passwordless login. FRM is optional and uses plain HTTP. Only use it on a trusted LAN.",
         "data": {
-          "host": "Server address (hostname or IP)",
-          "port": "Dedicated server HTTPS port",
-          "password": "Client or administrator password (empty for passwordless login)",
-          "verify_ssl": "Verify the dedicated server TLS certificate",
+          "host": "Server address",
+          "port": "Native HTTPS port",
+          "password": "Game client password",
+          "verify_ssl": "Verify the server TLS certificate",
           "frm_enabled": "Enable Ficsit Remote Monitoring",
           "frm_port": "FRM HTTP port",
-          "frm_token": "FRM access token"
+          "frm_token": "FRM token for controls (optional)"
+        }
+      },
+      "reconfigure": {
+        "title": "Change server settings",
+        "description": "Blank credentials keep existing values on the same host. Changing the host clears saved credentials unless you re-enter them.",
+        "data": {
+          "host": "Server address",
+          "port": "Native HTTPS port",
+          "password": "Game client password",
+          "verify_ssl": "Verify the server TLS certificate",
+          "frm_enabled": "Enable Ficsit Remote Monitoring",
+          "frm_port": "FRM HTTP port",
+          "frm_token": "FRM token for controls (optional)",
+          "clear_password": "Clear stored game password",
+          "clear_frm_token": "Remove FRM control token"
         }
       }
     },
     "error": {
-      "cannot_connect": "Could not connect or authenticate to the dedicated server."
+      "invalid_host": "Enter a hostname or IP address.",
+      "cannot_connect": "Cannot reach the native HTTPS API. Check the hostname, port and certificate.",
+      "invalid_auth": "The game server rejected the credentials."
     },
     "abort": {
-      "already_configured": "This server is already configured."
+      "already_configured": "This server is already configured.",
+      "reconfigure_successful": "Server settings updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Monitoring",
+        "description": "Intervals are in seconds. Enter comma-separated item or class names. Explicit tracking overrides exclusions. The recording profile controls long-term statistics. To filter history, download Recorder YAML from Overview after saving and merge it into your Recorder configuration.",
+        "data": {
+          "recording_profile": "Recording profile",
+          "server_interval": "Native API (10–3600)",
+          "power_interval": "Session, switches and power (10–3600)",
+          "factory_interval": "Production, machines and markers (30–3600)",
+          "pipe_interval": "Pipe networks (60–3600)",
+          "map_interval": "Moving map objects while visible (5–3600)",
+          "auto_track": "Automatically track manufactured items",
+          "machines": "Create per-machine sensors and controls",
+          "cleanup": "Remove dismantled objects after five minutes of successful checks",
+          "track": "Always track",
+          "exclude": "Exclude from automatic tracking"
+        }
+      }
+    }
+  },
+  "selector": {
+    "recording_profile": {
+      "options": {
+        "minimal": "Minimal · Server, power and alerts",
+        "balanced": "Balanced · Add production and factory summaries",
+        "detailed": "Detailed · Add machines, fluids and game time"
+      }
+    }
+  },
+  "services": {
+    "get_recorder_yaml": {
+      "name": "Get Recorder YAML",
+      "description": "Generate Recorder exclusions for all Satisfactory servers using their recording profiles and current entity IDs. This action does not change your configuration."
     }
   }
 }

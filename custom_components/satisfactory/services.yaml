@@ -1,0 +1,3 @@
+get_recorder_yaml:
+  name: Get Recorder YAML
+  description: Generate Recorder exclusions from all configured Satisfactory servers and their current entity IDs. This action does not change Home Assistant configuration.

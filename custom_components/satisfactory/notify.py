@@ -4,21 +4,19 @@ from homeassistant.components.notify import NotifyEntity
 from homeassistant.exceptions import HomeAssistantError
 
 from .api import APIError
-from .const import DOMAIN
 from .entity import device_info
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    _, frm = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([ChatNotifier(frm, entry)])
+    async_add_entities([ChatNotifier(entry.runtime_data.frm, entry)])
 
 
 class ChatNotifier(NotifyEntity):
     _attr_has_entity_name = True
     _attr_name = "Game chat"
 
-    def __init__(self, coordinator, entry):
-        self.coordinator = coordinator
+    def __init__(self, client, entry):
+        self.client = client
         self._attr_unique_id = f"{entry.entry_id}_chat"
         self._attr_device_info = device_info(entry)
 
@@ -27,7 +25,7 @@ class ChatNotifier(NotifyEntity):
         if title:
             data["sender"] = title[:32]
         try:
-            result = await self.coordinator.client.request("sendChatMessage", data)
+            result = await self.client.write("sendChatMessage", data)
             if isinstance(result, dict):
                 result = [result]
             if not isinstance(result, list) or not any(

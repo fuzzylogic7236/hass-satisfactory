@@ -1,27 +1,31 @@
-"""FRM fuse sensors."""
+"""Connection and alert entities."""
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
 
-from .const import DOMAIN
-from .entity import FRMEntity, discover
+from .entity import MetricEntity, install
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    _, frm = hass.data[DOMAIN][entry.entry_id]
-    entry.async_on_unload(discover(
-        frm, "getPower", "CircuitGroupID", async_add_entities,
-        lambda object_id, item: [FuseSensor(frm, entry, object_id)],
-    ))
+    install(entry, "binary_sensor", MetricBinary, async_add_entities)
 
 
-class FuseSensor(FRMEntity, BinarySensorEntity):
-    _attr_device_class = BinarySensorDeviceClass.PROBLEM
-
-    def __init__(self, coordinator, entry, object_id):
-        super().__init__(coordinator, entry, "getPower", object_id, "CircuitGroupID")
-        self._attr_name = f"Grid {object_id} fuse tripped"
-        self._attr_unique_id = f"{entry.entry_id}_grid_{object_id}_fuse"
+class MetricBinary(MetricEntity, BinarySensorEntity):
+    def __init__(self, hub, uid):
+        super().__init__(hub, uid)
+        if self.record.metric in (
+            "shortage",
+            "problem",
+            "fuse",
+            "overload",
+            "draining",
+        ):
+            self._attr_device_class = BinarySensorDeviceClass.PROBLEM
+        if self.record.metric == "online":
+            self._attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
 
     @property
     def is_on(self):
-        return (self.item or {}).get("FuseTriggered")
+        return self.record.reading.value if self.available else None

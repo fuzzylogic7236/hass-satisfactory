@@ -60,4 +60,6 @@ class SatisfactoryMapCard extends HTMLElement {
   }
 }
 
-customElements.define("satisfactory-map-card", SatisfactoryMapCard);
+if (!customElements.get("satisfactory-map-card")) {
+  customElements.define("satisfactory-map-card", SatisfactoryMapCard);
+}
