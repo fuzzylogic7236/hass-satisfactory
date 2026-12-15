@@ -1,0 +1,25 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to a Satisfactory server",
+        "description": "Use the dedicated server HTTPS API. FRM is optional and uses the same host.",
+        "data": {
+          "host": "Server address (hostname or IP)",
+          "port": "Dedicated server HTTPS port",
+          "password": "Client or administrator password (empty for passwordless login)",
+          "verify_ssl": "Verify the dedicated server TLS certificate",
+          "frm_enabled": "Enable Ficsit Remote Monitoring",
+          "frm_port": "FRM HTTP port",
+          "frm_token": "FRM access token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect or authenticate to the dedicated server."
+    },
+    "abort": {
+      "already_configured": "This server is already configured."
+    }
+  }
+}

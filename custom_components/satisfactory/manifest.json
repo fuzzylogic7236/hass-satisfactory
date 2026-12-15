@@ -1,0 +1,9 @@
+{
+  "domain": "satisfactory",
+  "name": "Satisfactory",
+  "version": "1.0.0",
+  "config_flow": true,
+  "documentation": "https://github.com/fuzzylogic7236/hass-satisfactory",
+  "iot_class": "local_polling",
+  "requirements": []
+}
