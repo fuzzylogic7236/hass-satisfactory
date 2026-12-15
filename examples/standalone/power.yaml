@@ -1,0 +1,5 @@
+type: custom:satisfactory-power
+title: Grid health
+hours: 6
+show_switches: true
+show_controls: false

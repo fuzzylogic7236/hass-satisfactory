@@ -1,0 +1,24 @@
+type: markdown
+title: Power reserves
+show_empty: false
+content: |
+  {% set entry = '' %}
+  {% set rows = expand(integration_entities('satisfactory'))
+      | selectattr('attributes.sf_source', 'defined') | selectattr('attributes.sf_source', 'eq', 'getPower') | list %}
+  {% for id, grids in rows | groupby('attributes.sf_entry') if not entry or id == entry %}
+  **{{ config_entry_attr(id, 'title') | e }}**
+
+  | Circuit | Spare MW | Charge | Empty in |
+  |:--|--:|--:|--:|
+  {% for grid, metrics in grids | groupby('attributes.sf_id') -%}
+  {% macro value(key) -%}
+    {{ metrics | selectattr('attributes.sf_metric', 'eq', key) | map(attribute='state') | first | default('') }}
+  {%- endmacro -%}
+  {% set spare = value('headroom') | float(none) -%}
+  {% set charge = value('BatteryPercent') | float(none) -%}
+  {% set seconds = value('BatteryTimeEmpty') | float(none) -%}
+  {% set battery = value('BatteryCapacity') | float(0) > 0 -%}
+  {% set draining = battery and value('draining') == 'on' -%}
+  | {{ metrics[0].attributes.sf_label | e }} | {{ spare | round(1) if spare is not none else '—' }} | {{ (charge | round(1)) ~ '%' if battery and charge is not none else '—' }} | {{ ((seconds / 60) | round(0, 'ceil') | int) ~ ' min' if draining and seconds is not none and seconds >= 0 else '—' }} |
+  {% endfor %}
+  {% endfor %}

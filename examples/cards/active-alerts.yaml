@@ -1,0 +1,25 @@
+type: custom:auto-entities
+show_empty: false
+card:
+  type: entities
+  title: Active alerts
+  show_header_toggle: false
+  state_color: true
+filter:
+  include:
+    - domain: binary_sensor
+      state: "on"
+      attributes:
+        sf_source: "/^(getPower|getProdStats|getPipes)$/"
+        sf_metric: "/^(fuse|overload|draining|shortage|problem)$/"
+      options:
+        secondary_info: last-changed
+    - domain: binary_sensor
+      state: "off"
+      attributes:
+        sf_source: "/^(server|getSessionInfo)$/"
+        sf_metric: "/^(online|ready)$/"
+      options:
+        secondary_info: last-changed
+sort:
+  method: name

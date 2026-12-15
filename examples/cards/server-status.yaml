@@ -1,0 +1,29 @@
+type: markdown
+title: Satisfactory
+content: |
+  {% set entry = '' %}
+  {% set data = expand(integration_entities('satisfactory'))
+      | selectattr('attributes.sf_source', 'defined')
+      | selectattr('attributes.sf_source', 'in', ['server', 'getSessionInfo']) | list %}
+  {% for server in data | selectattr('attributes.sf_metric', 'eq', 'online')
+      if not entry or server.attributes.sf_entry == entry %}
+    {% set id = server.attributes.sf_entry %}
+    {% set rows = data | selectattr('attributes.sf_entry', 'eq', id) | list %}
+    {% macro value(key) -%}
+      {{ rows | selectattr('attributes.sf_metric', 'eq', key) | map(attribute='state')
+         | reject('in', ['unknown', 'unavailable']) | first | default('—') | e }}
+    {%- endmacro %}
+  ### {{ config_entry_attr(id, 'title') | e }} · {{ 'Online' if server.state == 'on' else 'Offline' }}
+  {% if server.state == 'on' %}
+  **{{ value('numConnectedPlayers') }} / {{ value('playerLimit') }}** players · **{{ value('averageTickRate') }}** ticks/s · Tier **{{ value('techTier') }}**
+
+  Session **{{ value('activeSessionName') }}**
+  {% if value('ready') == 'on' %}
+  · Day {{ value('days') }} · {{ value('clock') }}{{ ' · Paused' if value('paused') == 'on' else '' }}
+  {% elif value('ready') == 'off' %}
+  · FRM world unavailable
+  {% endif %}
+  {% endif %}
+  {% else %}
+  Waiting for a Satisfactory server.
+  {% endfor %}

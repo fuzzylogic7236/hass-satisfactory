@@ -192,6 +192,7 @@ function renderPlan(ctx, book, plan) {
 }
 
 export function planner(ctx, pane) {
+  const config = ctx.config;
   const key = "sf:plans:" + ctx.card.hass.user?.id + ":" + ctx.entry + ":" + ctx.save;
   const saved = JSON.parse(localStorage.getItem(key) || "[]");
   let stopped = false,
@@ -204,22 +205,37 @@ export function planner(ctx, pane) {
     const targets = [...new Set(book.recipes.flatMap((r) => Object.keys(r.outputs)))].sort((a, b) =>
       book.names[a].localeCompare(book.names[b]),
     );
+    if (!targets.length) {
+      pane.replaceChildren(note("No craftable items returned by FRM."));
+      return;
+    }
+    const requested = config.item?.trim().toLowerCase();
+    const selected = targets.find(
+      (k) => k.toLowerCase() === requested || book.names[k].toLowerCase() === requested,
+    );
     const target = el(
       "select",
       {},
-      targets.map((k) => option(k, book.names[k])),
+      targets.map((k) => option(k, book.names[k], k === selected)),
     );
-    const rate = el("input", { type: "number", min: 0.001, max: 1000000, value: 60, step: "any" });
+    const rate = el("input", {
+      type: "number",
+      min: 0.001,
+      max: 1000000,
+      value: config.rate ?? 60,
+      step: "any",
+      required: true,
+    });
     const objective = el(
       "select",
       {},
       option("inputs", "Fewest raw units"),
-      option("power", "Lowest estimated MW"),
+      option("power", "Lowest estimated MW", config.objective === "power"),
     );
     const miner = el(
       "select",
       {},
-      [1, 2, 3].map((i) => option(i, "Mk." + i)),
+      [1, 2, 3].map((i) => option(i, "Mk." + i, i === config.miner)),
     );
     const purity = el(
       "select",
@@ -227,7 +243,7 @@ export function planner(ctx, pane) {
       ["Impure", "Normal", "Pure"].map((v) => option(v, v, v === "Normal")),
     );
     const locked = el("input", { type: "checkbox" }),
-      surplus = el("input", { type: "checkbox" });
+      surplus = el("input", { type: "checkbox", checked: !!config.surplus });
     const check = (input, label) => el("label", { class: "check" }, input, label);
     const disabled = new Set();
     const choices = box("layers");
@@ -263,6 +279,7 @@ export function planner(ctx, pane) {
       exclude: [...disabled],
     });
     async function run() {
+      if (!rate.reportValidity()) return;
       const current = ++revision;
       out.replaceChildren(note("Balancing inputs and byproducts…"));
       try {
@@ -321,7 +338,8 @@ export function planner(ctx, pane) {
     };
     showSaved();
     pane.replaceChildren(
-      el("h2", {}, "Production planner"),
+      ctx.card.kind ? "" : el("h2", {}, "Production planner"),
+      requested && !selected ? note("The configured item is unavailable. Choose another target.") : "",
       savedList,
       box(
         "tools",

@@ -1,0 +1,18 @@
+type: custom:auto-entities
+show_empty: false
+card:
+  type: entities
+  title: Pipe warnings
+  show_header_toggle: false
+filter:
+  include:
+    - domain: sensor
+      state: "/^(Low tank|Short supply|At capacity|Nearly empty)$/"
+      attributes:
+        sf_source: getPipes
+        sf_metric: status
+      options:
+        icon: mdi:pipe-leak
+        secondary_info: last-changed
+sort:
+  method: name

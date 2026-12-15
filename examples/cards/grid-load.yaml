@@ -1,0 +1,29 @@
+type: custom:auto-entities
+show_empty: false
+card_param: cards
+card:
+  type: grid
+  title: Busiest circuits
+  columns: 2
+  square: false
+filter:
+  include:
+    - domain: sensor
+      state: ">= 0"
+      attributes:
+        sf_source: getPower
+        sf_metric: load
+      options:
+        type: gauge
+        min: 0
+        max: 100
+        needle: true
+        severity:
+          green: 0
+          yellow: 75
+          red: 90
+sort:
+  method: state
+  numeric: true
+  reverse: true
+  count: 6

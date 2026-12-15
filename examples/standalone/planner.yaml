@@ -1,0 +1,7 @@
+type: custom:satisfactory-planner
+title: Production planner
+item: Iron Plate
+rate: 60
+objective: inputs
+miner: 2
+surplus: false

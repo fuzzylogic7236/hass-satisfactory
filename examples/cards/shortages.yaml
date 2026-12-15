@@ -1,0 +1,19 @@
+type: custom:auto-entities
+show_empty: false
+card:
+  type: entities
+  title: Largest shortfalls per minute
+  show_header_toggle: false
+filter:
+  include:
+    - domain: sensor
+      state: "< 0"
+      attributes:
+        sf_source: getProdStats
+        sf_metric: net
+      options:
+        icon: mdi:trending-down
+sort:
+  method: state
+  numeric: true
+  count: 8

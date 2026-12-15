@@ -1,0 +1,21 @@
+type: markdown
+title: Factory activity
+show_empty: false
+content: |
+  {% set entry = '' %}
+  {% set rows = expand(integration_entities('satisfactory'))
+      | selectattr('attributes.sf_id', 'defined') | selectattr('attributes.sf_id', 'eq', 'summary')
+      | selectattr('attributes.sf_source', 'in', ['getFactory', 'getExtractor', 'getGenerators']) | list %}
+  {% for id, machines in rows | groupby('attributes.sf_entry') if not entry or id == entry %}
+  **{{ config_entry_attr(id, 'title') | e }}**
+
+  | Group | Running | Idle | Standby | No power |
+  |:--|--:|--:|--:|--:|
+  {% for source, metrics in machines | groupby('attributes.sf_source') -%}
+  {% macro count(key) -%}
+    {{ metrics | selectattr('attributes.sf_metric', 'eq', key) | map(attribute='state')
+       | reject('in', ['unknown', 'unavailable']) | first | default('—') }}
+  {%- endmacro -%}
+  | {{ metrics[0].attributes.sf_label | e }} | {{ count('producing') }}/{{ count('count') }} | {{ count('idle') }} | {{ count('standby') }} | {{ count('unpowered') }} |
+  {% endfor %}
+  {% endfor %}

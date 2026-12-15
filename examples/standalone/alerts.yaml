@@ -1,0 +1,4 @@
+type: custom:satisfactory-alerts
+title: Active alerts
+severity: all
+limit: 8

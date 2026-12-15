@@ -1,0 +1,20 @@
+type: custom:auto-entities
+show_empty: false
+card:
+  type: entities
+  title: Busiest pipe networks
+  show_header_toggle: false
+filter:
+  include:
+    - domain: sensor
+      state: "> 0"
+      attributes:
+        sf_source: getPipes
+        sf_metric: load
+      options:
+        icon: mdi:pipe
+sort:
+  method: state
+  numeric: true
+  reverse: true
+  count: 6

@@ -1,0 +1,19 @@
+type: custom:auto-entities
+show_empty: false
+card:
+  type: entities
+  title: Items below 80% efficiency
+  show_header_toggle: false
+filter:
+  include:
+    - domain: sensor
+      state: "< 80"
+      attributes:
+        sf_source: getProdStats
+        sf_metric: efficiency
+      options:
+        icon: mdi:speedometer-slow
+sort:
+  method: state
+  numeric: true
+  count: 8

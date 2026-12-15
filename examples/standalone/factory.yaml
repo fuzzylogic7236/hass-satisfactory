@@ -1,0 +1,6 @@
+type: custom:satisfactory-factory
+title: Building activity
+category: all
+show_machines: true
+show_controls: false
+limit: 8

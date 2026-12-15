@@ -1,6 +1,7 @@
 """Authenticated data for the dashboard. Never accept an arbitrary FRM URL."""
 
 import asyncio
+import re
 from pathlib import Path
 
 from aiohttp import ClientError, web
@@ -12,6 +13,7 @@ from .api import APIError
 from .const import DOMAIN, LAYERS, MOVING
 from .metrics import number, objects
 from .planner import catalog, solve
+from .resources import resource_grid
 from .validation import vol
 
 
@@ -26,8 +28,9 @@ async def register(hass):
     if "frontend" in hass.config.components:
         from homeassistant.components.frontend import add_extra_js_url
 
-        add_extra_js_url(hass, "/satisfactory-ui/dashboard.js?v=2.1.0")
+        add_extra_js_url(hass, "/satisfactory-ui/dashboard.js?v=2.2.0")
     hass.http.register_view(Terrain(hass))
+    hass.http.register_view(ResourceIcon(hass))
     websocket_api.async_register_command(hass, dashboard_request)
 
 
@@ -82,6 +85,61 @@ class Terrain(HomeAssistantView):
             body=bytes(data),
             content_type="image/avif",
             headers={"Cache-Control": "private, max-age=86400"},
+        )
+
+
+class ResourceIcon(HomeAssistantView):
+    """Serve only item PNGs from the configured FRM host to authorized HA users."""
+
+    url = "/api/satisfactory/{entry_id}/icons/{item}"
+    name = "api:satisfactory:icon"
+    requires_auth = True
+
+    def __init__(self, hass):
+        self.hass = hass
+        self.slots = asyncio.Semaphore(4)
+
+    async def get(self, request, entry_id, item):
+        hub = allowed(self.hass, request["hass_user"], entry_id)
+        if not hub:
+            raise web.HTTPForbidden()
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,192}", item):
+            raise web.HTTPNotFound()
+        missing = web.Response(
+            status=204, headers={"Cache-Control": "private, max-age=600"}
+        )
+        try:
+            async with (
+                self.slots,
+                asyncio.timeout(8),
+                hub.frm.session.get(
+                    hub.frm.base / "Icons" / f"{item}.png", allow_redirects=False
+                ) as response,
+            ):
+                if response.status != 200:
+                    return missing
+                data = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    data.extend(chunk)
+                    if len(data) > 2_000_000:
+                        return missing
+        except (ClientError, TimeoutError):
+            return missing
+        if (
+            not data.startswith(b"\x89PNG\r\n\x1a\n")
+            or data[12:16] != b"IHDR"
+            or not all(
+                0 < int.from_bytes(data[i : i + 4], "big") <= 2048 for i in (16, 20)
+            )
+        ):
+            return missing
+        return web.Response(
+            body=bytes(data),
+            content_type="image/png",
+            headers={
+                "Cache-Control": "private, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
 
@@ -152,17 +210,28 @@ async def get_layer(hub, layer):
     return await hub.hass.async_add_executor_job(markers, rows)
 
 
-async def get_book(hub):
-    async def optional(endpoint):
-        try:
-            return await hub.cached(endpoint, 600)
-        except APIError:
-            return []
+async def optional_catalog_rows(hub, endpoint):
+    try:
+        return await hub.cached(endpoint, 600)
+    except APIError:
+        return []
 
+
+async def get_resources(hub):
+    recipes, nodes = await asyncio.gather(
+        optional_catalog_rows(hub, "getRecipes"),
+        optional_catalog_rows(hub, "getResourceNode"),
+    )
+    return await hub.hass.async_add_executor_job(
+        resource_grid, recipes, nodes, hub.snapshots.get("getProdStats")
+    )
+
+
+async def get_book(hub):
     recipes, nodes, schematics = await asyncio.gather(
         hub.cached("getRecipes", 600),
-        optional("getResourceNode"),
-        optional("getSchematics"),
+        optional_catalog_rows(hub, "getResourceNode"),
+        optional_catalog_rows(hub, "getSchematics"),
     )
     return await hub.hass.async_add_executor_job(catalog, recipes, nodes, schematics)
 
@@ -172,7 +241,9 @@ async def get_book(hub):
         vol.Required("type"): "satisfactory/dashboard",
         vol.Required("entry"): str,
         vol.Required("save"): str,
-        vol.Required("action"): vol.In(["layer", "recipes", "solve", "ping"]),
+        vol.Required("action"): vol.In(
+            ["layer", "recipes", "solve", "ping", "resources"]
+        ),
         vol.Optional("layer"): vol.In(list(LAYERS)),
         vol.Optional("settings"): dict,
     }
@@ -191,6 +262,8 @@ async def dashboard_request(hass, connection, msg):
     try:
         if action == "layer":
             result = await get_layer(hub, msg["layer"])
+        elif action == "resources":
+            result = await get_resources(hub)
         elif action == "ping":
             if not connection.user.is_admin or not hub.writable:
                 connection.send_error(

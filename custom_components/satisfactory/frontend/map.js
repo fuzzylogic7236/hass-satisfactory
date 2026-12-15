@@ -20,16 +20,37 @@ const colors = {
   Stations: "#d8ced2",
 };
 const moving = ["Players", "Trains", "Drones", "Vehicles"];
-const initial = ["Players", "Machines", "Miners", "Generators", "Markers", "Switches"];
+export const layerNames = Object.keys(colors);
+export const defaultLayers = ["Players", "Machines", "Miners", "Generators", "Markers", "Switches"];
 const size = 750000,
   mid = 50301.83203125;
 
 export function factoryMap(ctx, pane) {
+  const config = ctx.config;
   const key = "sf:map:" + ctx.card.hass.user?.id + ":" + ctx.entry + ":" + ctx.save;
   const settings = JSON.parse(localStorage.getItem(key) || "{}");
-  const layers = new Set((settings.layers || initial).filter((l) => Object.hasOwn(colors, l)));
-  const save = () => localStorage.setItem(key, JSON.stringify({ layers: [...layers], pins }));
-  const pins = settings.pins || [];
+  // Each standalone card starts from its own layer choices. Only the operations
+  // dashboard persists its layer toggles. Pins belong to the user and world.
+  const layers = new Set(
+    config.layers
+      ? layerNames.filter((l) => config.layers.includes(l.toLowerCase()))
+      : (settings.layers || defaultLayers).filter((l) => Object.hasOwn(colors, l)),
+  );
+  const save = (changes) => {
+    const current = JSON.parse(localStorage.getItem(key) || "{}");
+    localStorage.setItem(key, JSON.stringify({ ...current, ...changes }));
+    if (changes.pins) window.dispatchEvent(new CustomEvent("satisfactory-pins", { detail: key }));
+  };
+  let pins = settings.pins || [];
+  function reloadPins(event) {
+    if ((event.key || event.detail) !== key) return;
+    if (pins.includes(selected)) {
+      selected = null;
+      info.replaceChildren();
+    }
+    pins = JSON.parse(localStorage.getItem(key) || "{}").pins || [];
+    redraw();
+  }
   const cache = {},
     pending = new Set(),
     errors = new Set(),
@@ -38,10 +59,12 @@ export function factoryMap(ctx, pane) {
     info = box("map-info"),
     canvas = el("canvas", {
       tabIndex: 0,
+      style: config.height ? { height: config.height + "px" } : {},
+      "aria-label": "Satisfactory world map",
       title: "Drag to pan, scroll to zoom. Click for details or to place a pin.",
     });
   const context = canvas.getContext("2d");
-  let zoom = 1,
+  let zoom = config.default_zoom || 1,
     x = mid,
     y = 0,
     drag = null,
@@ -54,10 +77,15 @@ export function factoryMap(ctx, pane) {
     url,
     visible = true;
   const status = note("Loading map…");
-  const search = el("input", { type: "search", placeholder: "Find on map", oninput: redraw });
+  const search = el("input", {
+    type: "search",
+    placeholder: "Find on map",
+    "aria-label": "Find on map",
+    oninput: redraw,
+  });
   const purity = el(
     "select",
-    { onchange: redraw },
+    { onchange: redraw, "aria-label": "Resource purity" },
     option("", "All purities"),
     ["Impure", "Normal", "Pure"].map((v) => option(v, v)),
   );
@@ -200,8 +228,10 @@ export function factoryMap(ctx, pane) {
     if (hit?.layer === "Pins")
       row.append(
         button("Remove pin", () => {
-          pins.splice(pins.indexOf(obj), 1);
-          save();
+          const index = pins.indexOf(obj);
+          if (index < 0) return;
+          pins.splice(index, 1);
+          save({ pins });
           info.replaceChildren();
           redraw();
         }),
@@ -212,7 +242,7 @@ export function factoryMap(ctx, pane) {
           const name = prompt("Pin name", obj.name)?.trim();
           if (name) {
             pins.push({ name: name.slice(0, 50), p: obj.p });
-            save();
+            save({ pins });
             redraw();
           }
         }),
@@ -252,7 +282,8 @@ export function factoryMap(ctx, pane) {
       pending.delete(layer);
       due[layer] =
         Date.now() +
-        1000 * (moving.includes(layer) ? ctx.options.map_interval : ctx.options.factory_interval);
+        1000 *
+          (moving.includes(layer) ? ctx.options.map_interval || 5 : ctx.options.factory_interval || 60);
       redraw();
     }
   }
@@ -262,7 +293,7 @@ export function factoryMap(ctx, pane) {
   }
   const controls = box(
     "layers",
-    Object.keys(colors).map((l) =>
+    layerNames.map((l) =>
       el(
         "label",
         { style: { color: colors[l] } },
@@ -275,7 +306,7 @@ export function factoryMap(ctx, pane) {
               layers.delete(l);
               errors.delete(l);
             }
-            save();
+            if (!config.layers) save({ layers: [...layers] });
             redraw();
             refresh();
           },
@@ -289,16 +320,26 @@ export function factoryMap(ctx, pane) {
     button("−", () => magnify(0.5)),
     button("+", () => magnify(2)),
     button("Reset", () => {
-      zoom = 1;
+      zoom = config.default_zoom || 1;
       x = mid;
       y = 0;
       redraw();
     }),
-    search,
-    purity,
-    el("label", { class: "check" }, free, "Free nodes"),
+    config.show_search === false ? null : search,
   );
-  frame.append(toolbar, controls, canvas, info, status);
+  frame.append(toolbar);
+  if (config.show_layer_controls !== false) {
+    const filters = [purity, el("label", { class: "check" }, free, "Free nodes")];
+    if (config.layers) {
+      frame.append(
+        el("details", {}, el("summary", {}, "Map layers and resources"), controls, box("row", filters)),
+      );
+    } else {
+      toolbar.append(...filters);
+      frame.append(controls);
+    }
+  }
+  frame.append(canvas, info, status);
   pane.append(frame);
   const observer = new ResizeObserver(redraw);
   observer.observe(canvas);
@@ -307,6 +348,8 @@ export function factoryMap(ctx, pane) {
     if (visible) refresh();
   });
   view.observe(frame);
+  window.addEventListener("satisfactory-pins", reloadPins);
+  window.addEventListener("storage", reloadPins);
   const timer = setInterval(refresh, 1000);
   refresh();
   ctx.card.hass
@@ -324,6 +367,8 @@ export function factoryMap(ctx, pane) {
     .catch(() => redraw());
   return () => {
     stopped = true;
+    window.removeEventListener("satisfactory-pins", reloadPins);
+    window.removeEventListener("storage", reloadPins);
     observer.disconnect();
     view.disconnect();
     clearInterval(timer);

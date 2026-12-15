@@ -1,6 +1,8 @@
 """Exercise HA coordinators, lifecycle, config and control paths using local fixtures."""
 
 import asyncio
+import json
+from pathlib import Path
 from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -298,7 +300,19 @@ async def test_probe_world_and_http_independence(tmp_path):
 
         hass.http = MagicMock()
         hass.http.async_register_static_paths = AsyncMock()
-        await register(hass)
+        hass.config.components.add("frontend")
+        frontend = MagicMock()
+        with patch.dict("sys.modules", {"homeassistant.components.frontend": frontend}):
+            await register(hass)
+        (static_path,) = hass.http.async_register_static_paths.await_args.args[0]
+        folder = Path(static_path.path)
+        version = json.loads(
+            (folder.parent / "manifest.json").read_text(encoding="utf-8")
+        )["version"]
+        frontend.add_extra_js_url.assert_called_once_with(
+            hass, f"{static_path.url_path}/dashboard.js?v={version}"
+        )
+        assert (folder / "cards.js").is_file()
         subscribe.assert_called_once_with(hass, dashboard_request)
         hass.http.async_register_static_paths.assert_awaited_once()
 

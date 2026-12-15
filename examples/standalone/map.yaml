@@ -1,0 +1,13 @@
+type: custom:satisfactory-map
+title: Factory map
+height: 500
+default_zoom: 2
+show_search: true
+show_layer_controls: true
+show_controls: false
+layers:
+  - players
+  - trains
+  - generators
+  - machines
+  - markers

@@ -1,0 +1,5 @@
+type: custom:satisfactory-resources
+title: Resource catalog
+filter: all
+sort: name
+icons: frm

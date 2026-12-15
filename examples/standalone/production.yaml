@@ -1,0 +1,6 @@
+type: custom:satisfactory-production
+title: Material balance
+filter: all
+sort: net
+limit: 8
+show_search: true

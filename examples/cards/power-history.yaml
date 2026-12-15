@@ -1,0 +1,29 @@
+type: custom:auto-entities
+show_empty: false
+card_param: cards
+card:
+  type: vertical-stack
+filter:
+  template: |
+    {% set entry = '' %}
+    {% set grid_id = '' %}
+    {% set names = {'PowerProduction': 'Generated', 'PowerConsumed': 'Draw', 'PowerCapacity': 'Capacity'} %}
+    {% set rows = expand(integration_entities('satisfactory'))
+        | selectattr('attributes.sf_source', 'defined') | selectattr('attributes.sf_source', 'eq', 'getPower')
+        | selectattr('attributes.sf_metric', 'in', names) | list %}
+    {% set result = namespace(cards=[]) %}
+    {% for id, grids in rows | groupby('attributes.sf_entry') if not entry or id == entry %}
+      {% for grid, metrics in grids | groupby('attributes.sf_id') if not grid_id or grid == grid_id %}
+        {% set chart = namespace(lines=[]) %}
+        {% for metric in metrics %}
+          {% set chart.lines = chart.lines + [{'entity': metric.entity_id, 'name': names[metric.attributes.sf_metric]}] %}
+        {% endfor %}
+        {% set result.cards = result.cards + [{
+          'type': 'history-graph',
+          'title': config_entry_attr(id, 'title') ~ ' · ' ~ metrics[0].attributes.sf_label ~ ' · MW',
+          'hours_to_show': 6,
+          'entities': chart.lines
+        }] %}
+      {% endfor %}
+    {% endfor %}
+    {{ result.cards }}

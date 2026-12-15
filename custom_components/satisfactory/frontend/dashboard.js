@@ -1,6 +1,8 @@
 import { el, box, button, note, fmt, css, option, table } from "./ui.js";
 import { factoryMap } from "./map.js";
 import { planner } from "./planner.js";
+import { resources } from "./resources.js";
+import { cards, cardConfig, chooseServer, registerCards, serverLabel } from "./cards.js";
 
 const alive = (s) => s && !["unavailable", "unknown"].includes(s.state);
 const show = (s) => (alive(s) ? (Number.isFinite(Number(s.state)) ? fmt(s.state) : s.state) : "—");
@@ -23,6 +25,29 @@ const link = (s, label = show(s)) =>
     : "—";
 const active = (s) => s?.state === "on";
 
+// HA hands each mounted card the same snapshot. Index it once, then keep
+// unrelated telemetry from rebuilding tables or interrupting an in-progress plan.
+const snapshots = new WeakMap();
+function snapshot(states) {
+  if (!snapshots.has(states)) {
+    const all = Object.values(states).filter((s) => s.attributes.sf_entry);
+    const servers = all.filter((s) => s.attributes.sf_metric === "online");
+    snapshots.set(states, { all, servers });
+  }
+  return snapshots.get(states);
+}
+const sources = {
+  server: [],
+  production: ["getProdStats"],
+  resources: [],
+  power: ["getPower", "getSwitches"],
+  factory: ["getFactory", "getExtractor", "getGenerators"],
+  fluids: ["getPipes"],
+  alerts: ["getPower", "getProdStats", "getPipes"],
+  map: ["getFactory", "getExtractor", "getGenerators", "getSwitches"],
+  planner: ["getPower"],
+};
+
 function group(states) {
   const all = new Map();
   for (const s of states) {
@@ -35,12 +60,16 @@ function group(states) {
 }
 
 function control(card, s) {
+  if (card.kind && (!card.config.show_controls || !alive(s))) return null;
   if (!s?.entity_id.startsWith("switch.")) return s ? show(s) : null;
   const run = active(s);
   return button(
     run ? "Turn off" : "Turn on",
     async (e) => {
       const b = e.currentTarget;
+      const current = card.hass.states[s.entity_id];
+      if (!alive(current) || current.state !== s.state || current.attributes.sf_entry !== card.entry)
+        return card.error("State changed. Select the control again.");
       if (!confirm((run ? "Turn off " : "Turn on ") + s.attributes.friendly_name + "?")) return;
       b.disabled = true;
       try {
@@ -55,7 +84,8 @@ function control(card, s) {
   );
 }
 
-function meter(s) {
+function meter(s, highIsGood = false) {
+  if (!alive(s)) return "—";
   const n = alive(s) ? Number(s.state) : 0;
   return box(
     "",
@@ -63,7 +93,17 @@ function meter(s) {
     box(
       "meter",
       el("div", {
-        class: n >= 100 ? "bad" : n > 85 ? "warn" : "",
+        class: highIsGood
+          ? n < 10
+            ? "bad"
+            : n < 60
+              ? "warn"
+              : ""
+          : n >= 100
+            ? "bad"
+            : n > 85
+              ? "warn"
+              : "",
         style: { width: Math.max(0, Math.min(100, n)) + "%" },
       }),
     ),
@@ -71,12 +111,14 @@ function meter(s) {
 }
 
 function power(ctx) {
-  const grids = ctx.groups.filter((g) => g.source === "getPower");
-  const switches = ctx.groups.filter((g) => g.source === "getSwitches");
+  const { circuit, hours = 2, show_switches = true } = ctx.config;
+  const grids = ctx.groups.filter((g) => g.source === "getPower" && (!circuit || g.id === circuit));
+  const switches = ctx.groups.filter((g) => g.source === "getSwitches" && show_switches);
   const available = grids.filter((g) => alive(g.PowerCapacity));
-  const sum = (k) => available.reduce((v, g) => v + (Number(g[k]?.state) || 0), 0);
+  const sum = (k) =>
+    available.every((g) => alive(g[k])) ? available.reduce((v, g) => v + Number(g[k].state), 0) : null;
   const spare = sum("headroom");
-  const pane = box("", el("h2", {}, "Power circuits"));
+  const pane = box("", ctx.card.kind ? null : el("h2", {}, "Power circuits"));
   if (available.length) {
     pane.append(
       box(
@@ -84,7 +126,7 @@ function power(ctx) {
         stat("Generating · MW", fmt(sum("PowerProduction"))),
         stat("Draw · MW", fmt(sum("PowerConsumed"))),
         stat("Capacity · MW", fmt(sum("PowerCapacity"))),
-        stat("Headroom · MW", fmt(spare), spare < 0 ? "bad" : "good"),
+        stat("Headroom · MW", fmt(spare), spare == null ? "" : spare < 0 ? "bad" : "good"),
       ),
     );
     pane.append(
@@ -100,43 +142,70 @@ function power(ctx) {
         ]),
       ),
     );
-  } else pane.append(note("Waiting for circuit telemetry."));
+    const batteries = grids.filter((g) => Number(g.BatteryCapacity?.state) > 0);
+    if (ctx.card.kind && batteries.length)
+      pane.append(
+        el("h2", {}, "Battery reserves"),
+        table(
+          ["Circuit", "Charge", "Net MW", "Empty in"],
+          batteries.map((g) => [
+            g.label,
+            link(g.BatteryPercent, show(g.BatteryPercent) + "%"),
+            link(g.BatteryDifferential),
+            active(g.draining) && alive(g.BatteryTimeEmpty)
+              ? Math.ceil(Number(g.BatteryTimeEmpty.state) / 60) + " min"
+              : "—",
+          ]),
+        ),
+      );
+  } else
+    pane.append(
+      note(
+        circuit
+          ? "The selected circuit is unavailable in this save."
+          : "Waiting for circuit telemetry.",
+      ),
+    );
   if (switches.length)
     pane.append(
       el("h2", {}, "Switches"),
       table(
-        ["Switch", "Priority", "State", "Control"],
+        ["Switch", "Priority", "State", ...(ctx.options.controls ? ["Control"] : [])],
         switches.map((g) => [
-          link(g.state, g.label),
-          link(g.priority),
+          ctx.options.controls ? link(g.state, g.label) : g.label,
+          ctx.options.controls ? link(g.priority) : show(g.priority),
           show(g.state),
-          control(ctx.card, g.state),
+          ...(ctx.options.controls ? [control(ctx.card, g.state)] : []),
         ]),
       ),
     );
-  if (ctx.card.page === "Power" && available.length) {
+  if ((ctx.card.page === "Power" || ctx.card.kind === "power") && available.length && hours) {
     const graph = box("");
     const load = (i) => {
       const g = available[i];
-      graph.replaceChildren(note("Loading two hours of history…"));
-      plot(ctx, graph, [g.PowerProduction, g.PowerConsumed, g.PowerCapacity].filter(Boolean));
+      const plotArea = box("", note("Loading history…"));
+      graph.replaceChildren(plotArea);
+      plot(ctx, plotArea, [g.PowerProduction, g.PowerConsumed, g.PowerCapacity].filter(Boolean), hours);
     };
     const current = Math.max(
       0,
       available.findIndex((g) => g.id === ctx.card.circuit),
     );
     pane.append(
-      el("h2", {}, "Last two hours"),
-      el(
-        "select",
-        {
-          onchange: (e) => {
-            ctx.card.circuit = available[e.target.value].id;
-            load(e.target.value);
-          },
-        },
-        available.map((g, i) => option(i, g.label, i === current)),
-      ),
+      el("h2", {}, "Last " + hours + (hours === 1 ? " hour" : " hours")),
+      available.length === 1
+        ? txt(available[0].label, "sub")
+        : el(
+            "select",
+            {
+              "aria-label": "History circuit",
+              onchange: (e) => {
+                ctx.card.circuit = available[e.target.value].id;
+                load(e.target.value);
+              },
+            },
+            available.map((g, i) => option(i, g.label, i === current)),
+          ),
       graph,
     );
     load(current);
@@ -144,16 +213,17 @@ function power(ctx) {
   return pane;
 }
 
-async function plot(ctx, graph, states) {
+async function plot(ctx, graph, states, hours) {
   const now = Date.now(),
-    start = now - 7200000;
+    duration = hours * 3600000,
+    start = now - duration;
   try {
     const path =
       "history/period/" +
       new Date(start).toISOString() +
       "?no_attributes&filter_entity_id=" +
       states.map((s) => s.entity_id).join(",");
-    const key = states.map((s) => s.entity_id).join(",");
+    const key = hours + ":" + states.map((s) => s.entity_id).join(",");
     const old = ctx.card.history;
     const series =
       old?.key === key && now - old.time < 60000
@@ -187,7 +257,7 @@ async function plot(ctx, graph, states) {
         }
         const x = Math.max(
           0,
-          (1080 * (Date.parse(p.last_changed || p.last_updated) - start)) / 7200000,
+          (1080 * (Date.parse(p.last_changed || p.last_updated) - start)) / duration,
         );
         const y = 172 - (160 * Number(p.state)) / max;
         if (last == null) c.moveTo(x, y);
@@ -212,7 +282,8 @@ async function plot(ctx, graph, states) {
 function materials(ctx) {
   const result = box("");
   let query = ctx.card.query || "",
-    filter = ctx.card.filter || "all";
+    filter = ctx.card.filter || ctx.config.filter || "all";
+  const sort = ctx.config.sort || "net";
   const redraw = () => {
     const rows = ctx.groups
       .filter(
@@ -222,18 +293,25 @@ function materials(ctx) {
           (filter === "all" ||
             (filter === "short" ? Number(g.net?.state) < 0 : Number(g.net?.state) > 0)),
       )
-      .sort((a, b) => Number(a.net?.state) - Number(b.net?.state));
+      .sort((a, b) => {
+        if (sort === "name") return a.label.localeCompare(b.label);
+        if (!alive(a[sort]) || !alive(b[sort]))
+          return Number(!!alive(b[sort])) - Number(!!alive(a[sort]));
+        return (sort === "made" ? -1 : 1) * (Number(a[sort].state) - Number(b[sort].state));
+      });
     result.replaceChildren(
       rows.length
         ? table(
             ["Material", "Made/min", "Used/min", "Net/min", "Efficiency"],
-            rows.map((g) => [
-              link(g.net, g.label),
-              link(g.made),
-              link(g.used),
-              txt(show(g.net), Number(g.net?.state) < 0 ? "bad" : "good"),
-              link(g.efficiency, show(g.efficiency) + "%"),
-            ]),
+            rows
+              .slice(0, ctx.config.limit)
+              .map((g) => [
+                link(g.net, g.label),
+                link(g.made),
+                link(g.used),
+                txt(show(g.net), Number(g.net?.state) < 0 ? "bad" : "good"),
+                meter(g.efficiency, true),
+              ]),
           )
         : note("No matching items. Select materials in the integration options."),
     );
@@ -241,44 +319,91 @@ function materials(ctx) {
   redraw();
   return box(
     "",
-    el("h2", {}, "Material balance"),
-    box(
-      "tools",
-      el("input", {
-        type: "search",
-        placeholder: "Search production",
-        value: query,
-        oninput: (e) => {
-          ctx.card.query = query = e.target.value.toLowerCase();
-          redraw();
-        },
-      }),
-      el(
-        "select",
-        {
-          onchange: (e) => {
-            ctx.card.filter = filter = e.target.value;
-            redraw();
-          },
-        },
-        option("all", "All tracked", filter === "all"),
-        option("short", "Shortfalls", filter === "short"),
-        option("extra", "Surplus", filter === "extra"),
-      ),
-    ),
+    ctx.card.kind ? null : el("h2", {}, "Material balance"),
+    ctx.config.show_search === false
+      ? null
+      : box(
+          "tools",
+          el("input", {
+            type: "search",
+            placeholder: "Search production",
+            "aria-label": "Search production",
+            value: query,
+            oninput: (e) => {
+              ctx.card.query = query = e.target.value.toLowerCase();
+              redraw();
+            },
+          }),
+          el(
+            "select",
+            {
+              "aria-label": "Production filter",
+              onchange: (e) => {
+                ctx.card.filter = filter = e.target.value;
+                redraw();
+              },
+            },
+            option("all", "All tracked", filter === "all"),
+            option("short", "Shortfalls", filter === "short"),
+            option("extra", "Surplus", filter === "extra"),
+          ),
+        ),
     result,
   );
 }
 
+function summaryTable(rows) {
+  return table(
+    ["Type", "Total", "Producing", "Idle", "Standby", "No power"],
+    rows.map((g) => [
+      g.label,
+      link(g.count),
+      link(g.producing),
+      link(g.idle),
+      link(g.standby),
+      link(g.unpowered),
+    ]),
+  );
+}
+
 function factory(ctx) {
-  const result = box(""),
-    groups = ctx.groups.filter((g) => g.id.startsWith("group:"));
+  const { category = "all", limit, show_machines = true } = ctx.config;
+  const all = ctx.groups.filter(
+    (g) =>
+      ["getFactory", "getExtractor", "getGenerators"].includes(g.source) &&
+      (category === "all" || g.source === category),
+  );
+  const summary = all.filter((g) => g.id === "summary");
+  const pane = box("");
+  if (ctx.card.kind)
+    pane.append(summary.length ? summaryTable(summary) : note("Waiting for building counts."));
+  if (!show_machines) return pane;
+  const writable = ctx.options.controls;
+  const lines = all.filter((g) => g.id.startsWith("group:") && g.run);
+  if (writable && lines.length)
+    pane.append(
+      el("h2", {}, "Production lines"),
+      table(
+        ["Recipe", "Machines", "State", "All machines"],
+        lines
+          .slice(0, limit)
+          .map((g) => [
+            g.label,
+            g.run.attributes.members,
+            g.run.attributes.mixed ? "Mixed" : show(g.run),
+            control(ctx.card, g.run),
+          ]),
+      ),
+    );
+  if (!ctx.options.machines && !all.some((g) => g.status)) {
+    pane.append(note("Enable per-machine entities in Configure for individual machines."));
+    return pane;
+  }
+  const result = box("");
   const draw = (query = "") => {
-    const rows = ctx.groups.filter(
+    const rows = all.filter(
       (g) =>
-        ["getFactory", "getExtractor", "getGenerators"].includes(g.source) &&
-        g.status &&
-        (g.label + " " + g.status.attributes.recipe).toLowerCase().includes(query),
+        g.status && (g.label + " " + (g.status.attributes.recipe || "")).toLowerCase().includes(query),
     );
     result.replaceChildren(
       rows.length
@@ -291,73 +416,79 @@ function factory(ctx) {
               "Productivity %",
               "Draw · MW",
               "Output · MW",
-              "Run",
+              ...(writable ? ["Run"] : []),
             ],
-            rows.map((g) => [
-              link(g.status, g.label),
-              g.status.attributes.recipe || "—",
-              show(g.status),
-              link(g.speed),
-              link(g.productivity),
-              link(g.draw),
-              link(g.output),
-              control(ctx.card, g.run),
-            ]),
+            rows
+              .slice(0, limit)
+              .map((g) => [
+                link(g.status, g.label),
+                g.status.attributes.recipe || "—",
+                show(g.status),
+                link(g.speed),
+                link(g.productivity),
+                link(g.draw),
+                link(g.output),
+                ...(writable ? [control(ctx.card, g.run)] : []),
+              ]),
           )
-        : note("Enable per-machine entities in Configure, or change your search."),
+        : note("No matching machines in this save."),
     );
+    if (rows.length > limit)
+      result.append(
+        note("Showing " + limit + " of " + rows.length + " machines. Refine the search to see more."),
+      );
   };
   draw(ctx.card.machineQuery);
-  return box(
-    "",
-    el("h2", {}, "Production lines"),
-    groups.length
-      ? table(
-          ["Recipe", "Machines", "State", "All machines"],
-          groups.map((g) => [
-            g.label,
-            g.run.attributes.members,
-            g.run.attributes.mixed ? "Mixed" : show(g.run),
-            control(ctx.card, g.run),
-          ]),
-        )
-      : note("Line controls require per-machine entities and a control token."),
+  pane.append(
     el("h2", {}, "Machines"),
     box(
       "tools",
       el("input", {
         type: "search",
         placeholder: "Machine or recipe",
+        "aria-label": "Machine or recipe",
         value: ctx.card.machineQuery || "",
         oninput: (e) => draw((ctx.card.machineQuery = e.target.value.toLowerCase())),
       }),
     ),
     result,
   );
+  return pane;
 }
 
 function fluids(ctx) {
-  const networks = ctx.groups.filter((g) => g.source === "getPipes");
+  const all = ctx.groups.filter((g) => g.source === "getPipes");
+  const networks = all
+    .filter((g) => !ctx.config.problems_only || active(g.problem))
+    .sort(
+      (a, b) =>
+        Number(active(b.problem)) - Number(active(a.problem)) ||
+        (Number(b.load?.state) || 0) - (Number(a.load?.state) || 0),
+    )
+    .slice(0, ctx.config.limit);
   return box(
     "",
-    el("h2", {}, "Fluid networks"),
+    ctx.card.kind ? null : el("h2", {}, "Fluid networks"),
     networks.length
       ? table(
-          ["Network", "Status", "Fill", "Peak m³/min", "Supply", "Demand", "Lowest tank %"],
+          ["Network", "Status", "Fill", "Load", "Peak m³/min", "Supply", "Demand", "Lowest tank %"],
           networks.map((g) => [
             link(g.status, g.label),
             txt(show(g.status), active(g.problem) ? "warn" : "good"),
-            meter(g.fill),
+            meter(g.fill, true),
+            meter(g.load),
             link(g.flow),
             link(g.supply),
             link(g.demand),
             link(g.tank),
           ]),
         )
-      : note("No loaded pipe networks."),
-    note(
-      "Peak flow is a segment snapshot. Supply and demand are rated values for directly connected buildings.",
-    ),
+      : note(all.length ? "No active pipe warnings." : "No loaded pipe networks."),
+    networks.length
+      ? note(
+          "Peak flow is a segment snapshot. Supply and demand are rated values for directly connected buildings.",
+        )
+      : null,
   );
 }
 
@@ -455,35 +586,89 @@ function overview(ctx) {
         alerts.map((s) => link(s, s.attributes.friendly_name)),
       ),
     );
-  if (summary.length)
-    pane.append(
-      table(
-        ["Type", "Total", "Producing", "Idle", "Standby", "No power"],
-        summary.map((g) => [
-          g.label,
-          link(g.count),
-          link(g.producing),
-          link(g.idle),
-          link(g.standby),
-          link(g.unpowered),
-        ]),
-      ),
-    );
+  if (summary.length) pane.append(summaryTable(summary));
   pane.append(power(ctx));
   return pane;
 }
+
+function serverStats(ctx) {
+  const s = ctx.groups.find((g) => g.source === "server");
+  const session = ctx.groups.find((g) => g.source === "getSessionInfo");
+  return box(
+    "",
+    box(
+      "stats",
+      stat(
+        "Players",
+        link(s.numConnectedPlayers, show(s.numConnectedPlayers) + " / " + show(s.playerLimit)),
+      ),
+      stat("Tick rate", link(s.averageTickRate)),
+      stat("Tech tier", link(s.techTier)),
+      ctx.config.show_session && session && ctx.save
+        ? stat("Day " + show(session.days), link(session.clock))
+        : null,
+    ),
+    ctx.config.show_session && session && !ctx.save ? note("Waiting for the FRM world.") : null,
+    ctx.config.show_recorder && ctx.card.hass.user?.is_admin
+      ? recorderTools(ctx.card, s.online.attributes.recording_profile)
+      : null,
+  );
+}
+
+function alerts(ctx) {
+  const issues = [];
+  const add = (s, label, reason, critical = false) => {
+    if (critical || ctx.config.severity === "all") issues.push({ s, label, reason, critical });
+  };
+  for (const g of ctx.groups) {
+    if (g.online?.state === "off") add(g.online, "Server offline", "Native API unreachable", true);
+    if (g.ready?.state === "off") add(g.ready, "World unavailable", "Check FRM or load a save");
+    if (active(g.fuse)) add(g.fuse, g.label, "Fuse tripped", true);
+    if (active(g.overload)) add(g.overload, g.label, "Overloaded", true);
+    if (active(g.draining)) add(g.draining, g.label, "Battery draining");
+    if (active(g.problem)) add(g.problem, g.label, alive(g.status) ? show(g.status) : "Flow problem");
+    if (active(g.shortage))
+      add(g.shortage, g.label, "Shortfall" + (alive(g.net) ? " · " + show(g.net) + "/min" : ""));
+  }
+  issues.sort((a, b) => Number(b.critical) - Number(a.critical) || a.label.localeCompare(b.label));
+  return box(
+    "",
+    issues.length
+      ? issues
+          .slice(0, ctx.config.limit)
+          .map(({ s, label, reason, critical }) =>
+            box(
+              "between issue",
+              box("", link(s, label), box("sub", reason)),
+              txt(critical ? "Critical" : "Warning", critical ? "bad" : "warn"),
+            ),
+          )
+      : box(
+          "good issue",
+          ctx.config.severity === "critical" ? "No critical alerts" : "No active alerts",
+        ),
+    issues.length > ctx.config.limit
+      ? note("Showing " + ctx.config.limit + " of " + issues.length + " alerts.")
+      : null,
+    !ctx.save ? note("Factory alerts require FRM and a loaded save.") : null,
+  );
+}
+
+const renderers = { server: serverStats, alerts, power, production: materials, factory, fluids };
 
 class Operations extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this.page = "Overview";
-    this.main = el("main");
+    this.kind = this.constructor.kind;
+    this.main = el("main", { class: this.kind ? "standalone" : "" });
     this.shadowRoot.append(el("style", {}, css), el("ha-card", {}, this.main));
   }
   setConfig(config) {
-    this.config = config;
-    this.entry = config.entry;
+    this.config = this.kind ? cardConfig(this.kind, config) : config;
+    this.selectedEntry = null;
+    this.filter = this.query = this.machineQuery = this.circuit = "";
     this.render(true);
   }
   set hass(value) {
@@ -509,44 +694,71 @@ class Operations extends HTMLElement {
   }
   render(force) {
     if (!this.config || !this.hass || !this.isConnected) return;
-    const all = Object.values(this.hass.states).filter((s) => s.attributes.sf_entry);
-    const servers = all.filter((s) => s.attributes.sf_metric === "online");
-    const server =
-      servers.find((s) => s.attributes.sf_entry === this.entry) || (!this.config.entry && servers[0]);
+    const { all, servers } = snapshot(this.hass.states);
+    const definition = cards[this.kind];
+    const selected = this.config.entry || this.selectedEntry;
+    const server = selected
+      ? servers.find((s) => s.attributes.sf_entry === selected)
+      : chooseServer(all, servers, definition && !definition.native);
     if (!server) {
       this.dispose?.();
       this.dispose = null;
       this.key = null;
       this.live = null;
-      this.main.replaceChildren(note("Waiting for a Satisfactory integration entry."));
+      this.main.replaceChildren(
+        note(
+          selected
+            ? "Selected Satisfactory server unavailable. Check the card settings."
+            : "Waiting for a Satisfactory integration entry.",
+        ),
+      );
       return;
     }
     this.entry = server.attributes.sf_entry;
     const own = all.filter((s) => s.attributes.sf_entry === this.entry);
     const world = own.find((s) => s.attributes.sf_metric === "world");
     const save = world?.attributes.active_save || "";
-    const states = own.filter((s) => !s.attributes.sf_save || s.attributes.sf_save === save);
+    const states = own.filter(({ attributes: a }) => {
+      if (a.sf_save && a.sf_save !== save) return false;
+      if (!this.kind || a.sf_source === "getSessionInfo") return true;
+      if (a.sf_source === "server")
+        return this.kind === "server" || ["online", "activeSessionName"].includes(a.sf_metric);
+      return sources[this.kind].includes(a.sf_source);
+    });
     const session = states.find((s) => s.attributes.sf_metric === "activeSessionName");
     const pages = save
-      ? ["Overview", "Power", "Production", "Machines", "Fluids", "Map", "Planner"]
+      ? ["Overview", "Power", "Production", "Resources", "Machines", "Fluids", "Map", "Planner"]
       : ["Overview"];
     if (!pages.includes(this.page)) this.page = "Overview";
+    const status = active(server)
+      ? active(own.find((s) => s.attributes.sf_metric === "paused"))
+        ? "Paused"
+        : "Online"
+      : "Server offline";
     const key = [
       this.entry,
       save,
       this.page,
       active(server),
-      world?.attributes.controls,
+      !!world?.attributes.controls,
+      !!world?.attributes.machines,
+      !!this.preview,
+      world?.attributes.map_interval,
+      world?.attributes.factory_interval,
+      this.hass.user?.id,
       this.hass.user?.is_admin,
+      servers.map(serverLabel).join("|"),
     ].join(":");
     if (!force && this.key === key) {
+      if (this.previous?.length === states.length && states.every((s, i) => s === this.previous[i]))
+        return;
       if (this.live) {
+        this.status.textContent = "● " + status;
+        this.previous = states;
         this.live.states = states;
         this.live.groups = group(states);
         return;
       }
-      if (this.previous?.length === states.length && states.every((s, i) => s === this.previous[i]))
-        return;
       if (this.shadowRoot.activeElement?.matches("input,select")) {
         clearTimeout(this.timer);
         this.timer = setTimeout(() => this.render(false), 800);
@@ -559,33 +771,30 @@ class Operations extends HTMLElement {
     this.dispose = null;
     this.live = null;
     const entry = this.entry;
+    const controls =
+      !!world?.attributes.controls &&
+      (!this.kind || this.config.show_controls === true) &&
+      !this.preview;
     const ctx = {
       card: this,
+      config: this.kind ? this.config : {},
       states,
       groups: group(states),
       save,
       entry,
-      options: world?.attributes || {},
+      options: { ...world?.attributes, controls },
       ws: (action, fields = {}) =>
         this.hass.callWS({ type: "satisfactory/dashboard", entry, save, action, ...fields }),
-      control: (s) => control(this, s),
+      control: (s) => (controls ? control(this, s) : null),
     };
-    const title = alive(world)
-      ? world.state
-      : alive(session)
-        ? session.state
-        : this.config.title || server.attributes.friendly_name?.replace(/ Server reachable$/, "");
-    const status = active(server)
-      ? active(own.find((s) => s.attributes.sf_metric === "paused"))
-        ? "Paused"
-        : "Online"
-      : "Server offline";
+    const title = alive(world) ? world.state : alive(session) ? session.state : serverLabel(server);
+    this.status = txt("● " + status, active(server) ? "good" : "bad");
     const header = box(
       "between",
       box(
         "",
-        box("kicker", "Satisfactory  /  " + (this.config.title || "Operations")),
-        el("h1", {}, title),
+        box("kicker", this.kind ? title : "Satisfactory  /  " + (this.config.title || "Operations")),
+        el("h1", {}, this.kind ? this.config.title || definition.title : title),
       ),
       box(
         "row",
@@ -593,39 +802,51 @@ class Operations extends HTMLElement {
           ? el(
               "select",
               {
+                "aria-label": "Satisfactory server",
                 onchange: (e) => {
-                  this.entry = e.target.value;
+                  this.selectedEntry = e.target.value;
                   this.render(true);
                 },
               },
-              servers.map((s) =>
-                option(s.attributes.sf_entry, s.attributes.friendly_name, s === server),
-              ),
+              servers.map((s) => option(s.attributes.sf_entry, serverLabel(s), s === server)),
             )
           : null,
-        txt("● " + status, active(server) ? "good" : "bad"),
+        this.status,
       ),
     );
-    const nav = el(
-      "nav",
-      {},
-      pages.map((name) =>
-        button(
-          name,
-          () => {
-            this.page = name;
-            this.render(true);
-          },
-          name === this.page ? "active" : "",
-        ),
-      ),
-    );
-    this.message = box("bad");
+    const nav = this.kind
+      ? null
+      : el(
+          "nav",
+          {},
+          pages.map((name) =>
+            button(
+              name,
+              () => {
+                this.page = name;
+                this.render(true);
+              },
+              name === this.page ? "active" : "",
+            ),
+          ),
+        );
+    this.message = el("div", { class: "bad", role: "alert" });
     const content = box(force ? "page enter" : "page");
-    this.main.replaceChildren(header, nav, this.message, content);
-    if (["Map", "Planner"].includes(this.page)) {
+    this.main.replaceChildren(header, ...(nav ? [nav] : []), this.message, content);
+    const page = this.kind || this.page.toLowerCase();
+    if (definition && !definition.native && !save) {
+      content.append(
+        note(
+          world
+            ? "Waiting for FRM and a loaded save."
+            : "Enable Ficsit Remote Monitoring in Reconfigure to use this card.",
+        ),
+      );
+    } else if (["map", "planner", "resources"].includes(page)) {
       this.live = ctx;
-      this.dispose = (this.page === "Map" ? factoryMap : planner)(ctx, content);
+      this.dispose = { map: factoryMap, planner, resources }[page](ctx, content);
+    } else if (this.kind) {
+      content.append(renderers[this.kind](ctx));
     } else {
       content.append(
         { Overview: overview, Power: power, Production: materials, Machines: factory, Fluids: fluids }[
@@ -658,5 +879,6 @@ class Strategy extends HTMLElement {
   }
 }
 if (!customElements.get("satisfactory-ops")) customElements.define("satisfactory-ops", Operations);
+registerCards(Operations);
 if (!customElements.get("ll-strategy-dashboard-satisfactory-ops"))
   customElements.define("ll-strategy-dashboard-satisfactory-ops", Strategy);

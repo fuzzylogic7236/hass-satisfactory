@@ -1,0 +1,19 @@
+type: custom:auto-entities
+show_empty: false
+card:
+  type: entities
+  title: Machines to check
+  show_header_toggle: false
+filter:
+  include:
+    - domain: sensor
+      state: "/^(No power|Not configured)$/"
+      attributes:
+        sf_source: "/^(getFactory|getExtractor|getGenerators)$/"
+        sf_metric: status
+      options:
+        icon: mdi:alert-outline
+        secondary_info: last-changed
+sort:
+  method: name
+  count: 12

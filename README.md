@@ -78,6 +78,64 @@ The export is a snapshot. **Regenerate it** after changing profiles, enabling mo
 
 ## Dashboard
 
+Choose individual [standalone cards](#standalone-cards) for your own dashboard or use the [operations dashboard](#built-in-operations-dashboard) for an all-in-one view. Both ship in the integration. The [example gallery](examples/README.md) also includes 13 alternatives using Home Assistant Markdown and Auto-Entities.
+
+### Standalone cards
+
+Starting with **2.2.0**, open an editable dashboard, select **Edit → Add card** and search for **Satisfactory**. Select a card, choose the server and display options in the visual editor, then save. The integration loads the JavaScript automatically. All nine cards work without a separate frontend download, a manual resource entry or Auto-Entities.
+
+**Server** and **Alerts** work over native HTTPS alone. The other seven cards show setup guidance until FRM reports a loaded save. Read-only FRM access is enough for all nine cards. On installations with multiple servers, choose a server explicitly to keep a card associated with that entry. Automatic selection prefers a loaded world for FRM cards. When the active save changes the cards switch to the new save's readings.
+
+| Card | What you can configure |
+|---|---|
+| [Server](examples/standalone/server.yaml) | Players, tick rate and tier with optional in-game time and administrator Recorder export |
+| [Alerts](examples/standalone/alerts.yaml) | Severity and maximum rows. Server outages, overloads and tripped fuses are critical. Other active problems are warnings. |
+| [Power](examples/standalone/power.yaml) | One circuit or all circuits, battery reserves, 0–48 hours of history and optional power switches |
+| [Production](examples/standalone/production.yaml) | Item search, shortfall or surplus filters, sorting and row limit |
+| [Resources](examples/standalone/resources.yaml) | Illustrated grid of raw materials and manufactured items grouped by production steps, with live balances and recipe details |
+| [Factory](examples/standalone/factory.yaml) | Building type, summary or individual machines, recipe groups, optional standby controls and row limit |
+| [Fluids](examples/standalone/fluids.yaml) | Fill, load, peak flow and supply estimates with optional problem-only filtering and row limit |
+| [Map](examples/standalone/map.yaml) | Height, zoom, search, layer controls, starting layers and optional controls |
+| [Planner](examples/standalone/planner.yaml) | Starting material, rate, optimization goal, miner tier and surplus reuse |
+
+To embed just the interactive map, add a **Manual** card with this YAML.
+
+```yaml
+type: custom:satisfactory-map
+title: Factory map
+height: 500
+default_zoom: 2
+show_search: true
+show_layer_controls: true
+layers: [players, trains, generators, machines, markers]
+```
+
+To try all nine together, paste the [standalone dashboard YAML](examples/standalone-dashboard.yaml) into the raw configuration editor of a **new, empty dashboard**. For setup and YAML options, see the [standalone examples](examples/README.md#standalone-cards).
+
+Game controls start hidden on standalone cards. To expose them, configure an FRM token under **Reconfigure** and enable **Show game controls** in the relevant card editor. **Power** also requires **Show power switches**. Individual machines and recipe groups require per-machine entities under **Configure**. Map pings require an HA administrator. Card display options do not change permissions or polling intervals.
+
+If the cards are missing from the picker after upgrading, restart Home Assistant and reload the browser. Check that `/satisfactory-ui/dashboard.js` and `/satisfactory-ui/cards.js` load. The old `custom:satisfactory-map-card` from 1.x remains a separate legacy resource.
+
+### Resource grid
+
+Open **Resources** in the operations dashboard or add **Satisfactory • Resources** to an existing dashboard. The grid combines the current save's [FRM production readings](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/Read/getProdStats.html), resource nodes and machine recipe catalog. It includes items you only consume, idle items and items outside your entity tracking list. The grid creates no additional HA entities or Recorder history.
+
+```yaml
+type: custom:satisfactory-resources
+title: Resource catalog
+filter: all
+sort: name
+icons: frm
+```
+
+**Make level** measures recipe depth. Level 0 includes extracted resources and ingredients with no machine producer in the catalog. A product is one level above its deepest ingredient. For example, iron ore → iron ingot → iron plate gives levels 0 → 1 → 2. The shallowest known route wins when several recipes exist, including locked alternatives. A production cycle without a known starting point and items with no recipe or raw source appear under **Unclassified**. Levels are independent of HUB milestones.
+
+Each tile shows output, consumption and net change per minute, plus output as a percentage of capacity. Negative balances are red. A dash means the reading is missing or the percentage is undefined. Select an item for its capacity, transport type and a possible recipe with inputs and nominal output per machine. This recipe can differ from the one running in your save.
+
+**Item images** default to the [FRM icon system](https://docs.ficsit.app/ficsitremotemonitoring/latest/icons.html). The browser requests visible images through the authenticated HA backend. Dedicated servers do not generate these files automatically. To use the game images, run FRM on a game client, then copy its generated PNGs into `FactoryGame/Mods/FicsitRemoteMonitoring/Icons/` in the server installation, preserving the file names and capitalization. Alternatively, put the PNGs in `/config/www/satisfactory-icons/` on HA and choose `icons: local`. Files in HA's `www` folder are publicly accessible to anyone who can reach that URL. Built-in illustrations appear when PNGs are missing. Choose `icons: symbols` to skip image requests completely.
+
+### Built-in operations dashboard
+
 Create an **empty** dashboard under **Settings → Dashboards**. Open **Edit dashboard → ⋮ → Raw configuration editor** on the new dashboard and use the following YAML.
 
 ```yaml
@@ -86,7 +144,7 @@ strategy:
   title: Factory
 ```
 
-The strategy builds the dashboard automatically. With native monitoring alone it displays a server overview. Once FRM reports a loaded save it also displays **Power**, **Production**, **Machines**, **Fluids**, **Map** and **Planner**. Select the server in the header when multiple entries are present. To embed the same interface in an existing dashboard, add a manual card.
+The strategy builds the dashboard automatically. With native monitoring alone it displays a server overview. Once FRM reports a loaded save it also displays **Power**, **Production**, **Resources**, **Machines**, **Fluids**, **Map** and **Planner**. Select the server in the header when multiple entries are present. To embed the same interface in an existing dashboard, add a manual card.
 
 ```yaml
 type: custom:satisfactory-ops
@@ -107,7 +165,7 @@ The card also accepts an optional `entry` containing the HA config entry ID. Scr
 
 Drag to pan, scroll or use the zoom buttons, and select a marker for details. Layer switches cover machines, players, trains, belts, rails, pipes, drones, vehicles, resources, collectibles and more. Filter nodes by purity and availability. Select a location to save a pin. Pins, layer choices and planner presets are stored per HA user, server and save in this browser.
 
-The dashboard reads coordinates through authenticated HA WebSocket calls. HA proxies the fixed FRM terrain image. If that image is missing, the map falls back to a coordinate grid. With a control token, HA administrators can ping a location. A point selected on the ground plane uses altitude zero. Clicking a game object uses its reported altitude.
+The dashboard reads coordinates through authenticated HA WebSocket calls. HA proxies the fixed FRM terrain image. If that image is missing, the map falls back to a coordinate grid. With a control token, HA administrators can ping a location. A point selected on the ground plane uses altitude zero. Clicking a game object uses its reported altitude. Each standalone map opens with its own configured layers and zoom. Changes made with its map toolbar last until the card reloads. Use the editor to change the defaults.
 
 ### Production planner
 
@@ -139,8 +197,11 @@ python -m pip install homeassistant==2026.12.2 pytest pytest-asyncio ruff
 python -m pytest
 ruff check custom_components tests
 python tools/package.py
+python tools/build_examples.py
 ```
 
-The browser smoke test uses Playwright and Chromium with simulated Home Assistant and FRM data. Install Playwright in a development environment and run `node tests/dashboard.cjs`. It writes screenshots in `.test-artifacts/`. The browser test never connects to a live HA instance.
+Edit examples under `examples/standalone/` or `examples/cards/` and run `python tools/build_examples.py` to refresh both dashboards and `dist/satisfactory-cards.zip`. The integration package stays separate from the examples.
+
+The browser smoke test uses Playwright and Chromium with simulated Home Assistant and FRM data. Install Playwright in a development environment and run `node tests/dashboard.cjs`. It exercises the operations dashboard, the nine standalone cards, picker registration, visual editor changes and save transitions. It writes screenshots in `.test-artifacts/` and never connects to a live HA instance.
 
 [HA Marketplace](https://www.home-assistant.io/integrations/marketplace/) · [HACS integration requirements](https://www.hacs.xyz/docs/publish/integration/) · [FRM API](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/json.html)
