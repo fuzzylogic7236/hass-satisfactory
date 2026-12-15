@@ -31,6 +31,8 @@ class PowerSwitch(FRMEntity, SwitchEntity):
             result = await self.coordinator.client.request(
                 "setSwitches", {"ID": self.object_id, "status": state}
             )
+            if isinstance(result, dict):
+                result = [result]
             if not isinstance(result, list) or not any(
                 isinstance(item, dict) and item.get("ID") == self.object_id
                 and item.get("Status") is state for item in result

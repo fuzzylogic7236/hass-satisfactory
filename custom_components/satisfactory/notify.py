@@ -28,6 +28,8 @@ class ChatNotifier(NotifyEntity):
             data["sender"] = title[:32]
         try:
             result = await self.coordinator.client.request("sendChatMessage", data)
+            if isinstance(result, dict):
+                result = [result]
             if not isinstance(result, list) or not any(
                 isinstance(item, dict) and item.get("IsSent") is True for item in result
             ):
