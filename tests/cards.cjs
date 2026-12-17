@@ -264,7 +264,13 @@ module.exports = async (page, out) => {
       await editor.getByLabel("Dashboard path").fill("/dashboard/factory");
       await editor.getByLabel("Dashboard path").blur();
     }
-    if (name === "trend") await editor.getByLabel("Reading").selectOption("numConnectedPlayers");
+    if (name === "trend") {
+      await editor.getByLabel("Reading").selectOption("numConnectedPlayers");
+      await editor.getByLabel("Compare average").check();
+    }
+    if (name === "bottleneck") await editor.getByLabel("Only sustained shortfalls").check();
+    if (name === "item") await editor.getByLabel("Compare output").check();
+    if (name === "production") await editor.getByLabel("Compare output").uncheck();
     if (name === "production-line")
       await editor.getByLabel("Recipe", { exact: true }).selectOption("Motor");
     if (name === "mini-map") await editor.getByLabel("Follow player").selectOption("id");
@@ -316,6 +322,9 @@ module.exports = async (page, out) => {
     assert.equal(saved.title, "Custom " + name);
     assert.equal(saved.entry, "one");
     assert.equal(saved.grid_options.columns, 12);
+    if (name === "trend") assert.equal(saved.compare_previous, true);
+    if (name === "bottleneck") assert.equal(saved.sustained_only, true);
+    if (name === "item" || name === "production") assert.equal(saved.show_comparison, name === "item");
     if (name === "production-target")
       assert.deepEqual(
         [

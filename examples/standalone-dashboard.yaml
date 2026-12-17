@@ -27,6 +27,7 @@ views:
             sort: net
             limit: 8
             show_search: true
+            show_comparison: true
       - type: grid
         cards:
           - type: custom:satisfactory-map

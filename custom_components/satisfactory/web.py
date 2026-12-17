@@ -40,7 +40,7 @@ def sync_picker(hass, *, removing=None):
         if not entry.disabled_by and entry.entry_id != removing
     ]
     selected = set().union(*selections) if selections else set(CARD_TYPES)
-    url = "/satisfactory-ui/dashboard.js?v=2.4.0"
+    url = "/satisfactory-ui/dashboard.js?v=2.5.0"
     if selected != set(CARD_TYPES):
         url += "&cards=" + ",".join(sorted(selected))
     key = f"{DOMAIN}.frontend_url"

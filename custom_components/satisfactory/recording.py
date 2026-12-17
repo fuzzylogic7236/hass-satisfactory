@@ -42,7 +42,10 @@ def should_record(profile: str, source: str, group: str, metric: str) -> bool:
             profile == "balanced" or metric == "generator_warning"
         )
     if source == "getProdStats":
-        return metric == "shortage" or profile == "balanced"
+        return (
+            metric in ("shortage", "sustained_shortage", "production_anomaly")
+            or profile == "balanced"
+        )
     # Server, power, switches and unrecognized telemetry stay untouched.
     return True
 

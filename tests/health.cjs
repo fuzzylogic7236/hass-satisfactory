@@ -14,7 +14,7 @@ module.exports = async (page, out) => {
         .filter((c) => c.type.startsWith("satisfactory-"))
         .map((c) => c.type)
         .sort();
-    await import("/dashboard.js?v=2.4.0&cards=alerts,server,metric,trend,alert-counter");
+    await import("/dashboard.js?v=2.5.0&cards=alerts,server,metric,trend,alert-counter");
     const minimal = list();
     const hidden = document.createElement("satisfactory-power");
     hidden.setConfig({ hours: 0 });
@@ -22,11 +22,11 @@ module.exports = async (page, out) => {
     document.body.append(hidden);
     const power = !!hidden.shadowRoot.querySelector(".page");
     hidden.remove();
-    await import("/dashboard.js?v=2.4.0&cards=server,player");
+    await import("/dashboard.js?v=2.5.0&cards=server,player");
     const custom = list();
-    await import("/dashboard.js?v=2.4.0&cards=");
+    await import("/dashboard.js?v=2.5.0&cards=");
     const empty = list();
-    await import("/dashboard.js?v=2.4.0");
+    await import("/dashboard.js?v=2.5.0");
     return {
       minimal,
       custom,

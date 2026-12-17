@@ -4,8 +4,8 @@ import { planner } from "./planner.js";
 import { resources } from "./resources.js";
 import { storage } from "./storage.js";
 import { cards, cardConfig, cardEditor, chooseServer, registerCards, serverLabel } from "./cards.js";
-import { renderUnit, remoteUnit } from "./units.js";
-import { dialog, unitTile, tap, openMap } from "./tile.js";
+import { renderUnit, remoteUnit, outputChange } from "./units.js";
+import { dialog, unitTile, tap, openMap, historyPath } from "./tile.js";
 import { attachHealth } from "./health.js";
 
 const alive = (s) => s && !["unavailable", "unknown"].includes(s.state);
@@ -250,11 +250,7 @@ async function plot(ctx, graph, states, hours) {
     duration = hours * 3600000,
     start = now - duration;
   try {
-    const path =
-      "history/period/" +
-      new Date(start).toISOString() +
-      "?no_attributes&filter_entity_id=" +
-      states.map((s) => s.entity_id).join(",");
+    const path = historyPath(start, now, states);
     const key = hours + ":" + states.map((s) => s.entity_id).join(",");
     const old = ctx.card.history;
     const series =
@@ -316,23 +312,57 @@ async function plot(ctx, graph, states, hours) {
   }
 }
 
+function productionSignal(g) {
+  const sustained = active(g.sustained_shortage),
+    anomaly = active(g.production_anomaly);
+  if (!sustained && !anomaly) return link(g.net, g.label);
+  return box(
+    "production-signal",
+    link(g.net, g.label),
+    sustained
+      ? box(
+          "bad",
+          link(
+            g.sustained_shortage,
+            "Short for " + fmt(g.sustained_shortage.attributes.shortfall_minutes) + " min",
+          ),
+        )
+      : null,
+    anomaly
+      ? box(
+          "warn",
+          link(
+            g.production_anomaly,
+            "Down " +
+              fmt(g.production_anomaly.attributes.drop_percent) +
+              "% from " +
+              fmt(g.production_anomaly.attributes.baseline_rate, 2) +
+              "/min",
+          ),
+        )
+      : null,
+  );
+}
+
 function materials(ctx) {
   const result = box("");
   let query = ctx.card.query || "",
     filter = ctx.card.filter || ctx.config.filter || "all";
   const sort = ctx.config.sort || "net";
+  const compare = ctx.config.show_comparison !== false;
+  const matches = {
+    all: () => true,
+    gap: (g) => alive(g.coverage) && g.coverage.attributes.potential_shortfall > 0,
+    short: (g) => Number(g.net?.state) < 0,
+    sustained: (g) => active(g.sustained_shortage),
+    anomaly: (g) => active(g.production_anomaly),
+    extra: (g) => Number(g.net?.state) > 0,
+  };
   const redraw = () => {
     const rows = ctx.groups
       .filter(
         (g) =>
-          g.source === "getProdStats" &&
-          g.label.toLowerCase().includes(query) &&
-          (filter === "all" ||
-            (filter === "gap"
-              ? alive(g.coverage) && g.coverage.attributes.potential_shortfall > 0
-              : filter === "short"
-                ? Number(g.net?.state) < 0
-                : Number(g.net?.state) > 0)),
+          g.source === "getProdStats" && g.label.toLowerCase().includes(query) && matches[filter](g),
       )
       .sort((a, b) => {
         if (sort === "name") return a.label.localeCompare(b.label);
@@ -346,6 +376,7 @@ function materials(ctx) {
             [
               "Material",
               "Made/min",
+              ...(compare ? ["Prior 5 avg/min", "Output Δ"] : []),
               "Used/min",
               "Net/min",
               "Efficiency",
@@ -355,8 +386,11 @@ function materials(ctx) {
             rows
               .slice(0, ctx.config.limit)
               .map((g) => [
-                link(g.net, g.label),
+                productionSignal(g),
                 link(g.made),
+                ...(compare
+                  ? [alive(g.made) ? fmt(g.made.attributes.previous_average, 2) : "—", outputChange(g)]
+                  : []),
                 link(g.used),
                 txt(show(g.net), Number(g.net?.state) < 0 ? "bad" : "good"),
                 meter(g.efficiency, true),
@@ -405,6 +439,8 @@ function materials(ctx) {
             },
             option("all", "All tracked", filter === "all"),
             option("short", "Shortfalls", filter === "short"),
+            option("sustained", "Sustained shortfalls", filter === "sustained"),
+            option("anomaly", "Production anomalies", filter === "anomaly"),
             option("gap", "Below maximum demand", filter === "gap"),
             option("extra", "Surplus", filter === "extra"),
           ),
@@ -811,8 +847,27 @@ function collectIssues(ctx) {
       add(g.coverage, g.label, "Demand coverage · " + show(g.coverage) + "%");
     if (active(g.draining)) add(g.draining, g.label, "Battery draining");
     if (active(g.problem)) add(g.problem, g.label, alive(g.status) ? show(g.status) : "Flow problem");
-    if (active(g.shortage))
+    if (active(g.sustained_shortage))
+      add(
+        g.sustained_shortage,
+        g.label,
+        "Shortfall for " +
+          fmt(g.sustained_shortage.attributes.shortfall_minutes) +
+          " min" +
+          (alive(g.net) ? " · " + show(g.net) + "/min" : ""),
+      );
+    else if (active(g.shortage))
       add(g.shortage, g.label, "Shortfall" + (alive(g.net) ? " · " + show(g.net) + "/min" : ""));
+    if (active(g.production_anomaly))
+      add(
+        g.production_anomaly,
+        g.label,
+        "Output down " +
+          fmt(g.production_anomaly.attributes.drop_percent) +
+          "% from " +
+          fmt(g.production_anomaly.attributes.baseline_rate, 2) +
+          "/min",
+      );
   }
   return issues.sort(
     (a, b) => Number(b.critical) - Number(a.critical) || a.label.localeCompare(b.label),

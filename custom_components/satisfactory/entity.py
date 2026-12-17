@@ -119,6 +119,11 @@ class MetricEntity(Entity):
             "factory_interval",
             "recording_profile",
             "health_supported",
+            "previous_average",
+            "change_percent",
+            "baseline_rate",
+            "drop_percent",
+            "shortfall_minutes",
         }
     )
 

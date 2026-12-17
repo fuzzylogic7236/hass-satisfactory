@@ -10,6 +10,8 @@ Connect a dedicated server through its native HTTPS API. **Ficsit Remote Monitor
 
 The integration domain is `satisfactory`. It uses local polling and connects to one host per configuration entry. Add another entry for another server.
 
+**New in v2.5.0** · Compare [native trends](examples/grids/history.yaml), spot [production drops and lasting deficits](#production-monitoring) with FRM and smooth storage forecasts. The optional [automation pack](#automation-blueprints) includes seven blueprints for lighting, voice, Home Assistant alerts and phone actions. Existing dashboards and card picker levels still work.
+
 ## Install or upgrade
 
 Use Home Assistant 2025.6 or newer. Choose **one** installation method.
@@ -47,6 +49,34 @@ Use **Configure** for polling, entity options, the [dashboard card picker](#dash
 | Moving objects on a visible map | 5 s | 5 s |
 
 Each API endpoint refreshes independently. A failed map poll leaves power monitoring operational. The native API must connect at setup. FRM starts in the background, so enabling it on a server without the mod initially leaves only the native readings and session diagnostics. A slow legacy map snapshot remains available even without the interactive map open.
+
+### Production monitoring
+
+With FRM enabled, open **Configure** on the server entry. The integration uses the existing production poll for each tracked item. The new readings work with read-only FRM even when the dashboard is closed.
+
+| Reading | When it changes | How to use it |
+|---|---|---|
+| **Shortfall** | Net production is negative on the latest poll. | See the current imbalance immediately. |
+| **Sustained shortfall** (`sustained_shortage`) | Each valid net rate stays negative for at least **5 minutes**. Choose 1–120 minutes. A nonnegative reading resets the timer. | Select **Only sustained shortfalls** in Bottleneck or use the binary sensor in Factory watch. The `shortfall_minutes` attribute gives whole minutes. |
+| **Production anomaly** (`production_anomaly`) | Output falls **30%** or more below the average of five previous positive readings for two consecutive polls. Choose 1–100%. | Check for power loss, input starvation or a full output. The alert keeps the same `baseline_rate` until the drop falls below the threshold. `drop_percent` measures the loss from that baseline. |
+
+For example, after five polls at 100/min, readings of 65 and 60/min trigger a 40% drop alert. At 75/min the alert clears. The **Production** table also compares output against a rolling average of the previous five readings, including zeros. The **Produced** sensor exposes `previous_average` and, for a positive average, `change_percent`. The rolling comparison changes as new readings arrive, even during an alert.
+
+Try the [production grid](examples/grids/production-insights.yaml). Filter **Production** by **Sustained shortfalls** or **Production anomalies**. Alerts and Alert Counter count a lasting deficit once. A simultaneous output drop is a separate warning.
+
+Analysis starts fresh after reload, a save switch, a pause, a failed session or production poll, or a gap longer than three production intervals. Missing items lose their history. Missing rates interrupt the affected calculation. Anomaly detection needs five fresh readings before it can evaluate a drop. Use **Always track** for items you still want to follow when output and capacity both reach zero. All decisions happen on polls, so a slow interval delays detection.
+
+### Automation blueprints
+
+The [blueprint guide](blueprints/README.md) covers installation, example automations and recommended sensors. Extract `satisfactory-automations.zip` into the Home Assistant configuration directory alongside `configuration.yaml`, or copy [individual YAML files](blueprints/automation/satisfactory/) into `/config/blueprints/automation/satisfactory/`. Reload automations, then open **Settings → Automations & scenes → Blueprints** and create an automation. HACS updates the integration separately. Installing the pack leaves all actions inactive until you create an automation.
+
+| Goal | Native HTTPS | Additional choices with FRM |
+|---|---|---|
+| Lighting | Pioneer beacon for player arrivals and departures | Office sky for in-game daylight and Grid backlight for power warnings |
+| Voice | Piper announcer for player counts and connectivity, Factory briefing for server status and tech tier | Clock and grid briefings, shortfalls, production drops and other factory warnings |
+| Alerts | Factory watch for a persistent notification or Mobile alert for a phone alert on a server outage | Watch a specific item, grid, generator or pipe problem |
+
+**Mobile alert** lets you open a local dashboard, acknowledge the alert or request one reminder. It requires a [Companion App notification action](https://companion.home-assistant.io/docs/notifications/actionable-notifications/). No blueprint needs a game control token.
 
 ### Dashboard card picker
 
@@ -87,13 +117,13 @@ For support, open the Satisfactory entry’s menu under **Devices & services** a
 
 | Profile | History kept after applying the generated YAML |
 |---|---|
-| **Minimal** | Native readings except save play time, world readiness, loaded save, pause status, circuits, batteries, power controls, peak capacity risk and generator, fuse, overload, battery drain, item shortage and pipe alerts |
+| **Minimal** | Native readings except save play time, world readiness, loaded save, pause status, circuits, batteries, power controls, peak capacity risk and generator, fuse, overload, battery drain, item shortage, sustained shortfall, production anomaly and pipe alerts |
 | **Balanced** (default) | Minimal plus tracked item production, consumption, net rates, efficiency and demand coverage, factory, extractor and generator summaries, day and days since last death |
 | **Detailed** | Balanced plus individual machine, extractor and generator telemetry, machine and recipe controls, machine inventory and tank readings, pipe network details, game clock and native and FRM play times |
 
 All three profiles leave live readings, controls, automations and polling unchanged. **Detailed** keeps history for the entities you enable. Individual machines still require **Create per-machine sensors and controls**. The legacy map entity is excluded in every profile. Map lists, coordinates, the aggregate production dictionary and dashboard metadata stay available live and are omitted from recorded attributes even before you apply the YAML.
 
-Storage inventories stay out of Recorder in every profile. After upgrading, regenerate your exclusions to include the new native save play time sensor in Minimal and Balanced. The exclusion list uses your current Home Assistant entity IDs.
+The new binary alerts are included in all three profiles. The rolling averages, percentages and elapsed minutes are live attributes excluded from Recorder. Storage inventories stay out of Recorder in every profile. After upgrading, regenerate your exclusions to include the new native save play time sensor in Minimal and Balanced. The exclusion list uses your current Home Assistant entity IDs.
 
 ### Generate and apply Recorder YAML
 
@@ -119,7 +149,7 @@ Choose individual [standalone cards](#standalone-cards) for your own dashboard o
 
 Open an editable dashboard, select **Edit → Add card** and search for **Satisfactory**. Each card has a visual editor. The integration registers the cards automatically. You can mix them with native Home Assistant cards without a separate frontend download, manual resource entry or Auto-Entities.
 
-**v2.4.0** adds [picker levels](#dashboard-card-picker) and [API health](#api-health-and-troubleshooting). Full keeps all 24 cards visible after an upgrade. For a compact native dashboard, try the [Minimal grid](examples/grids/minimal.yaml).
+Use [picker levels](#dashboard-card-picker) to choose how many cards appear and [API health](#api-health-and-troubleshooting) to check polling. Full keeps all 24 cards visible after an upgrade. For a compact native dashboard, try the [Minimal grid](examples/grids/minimal.yaml).
 
 **Server**, **Alerts**, **Alert Counter** and the native readings in **Metric** and **Trend** work with native HTTPS alone. Factory, inventory and map data require FRM with a loaded save. All 24 cards work without a control token. If you run multiple servers, select the intended server in each card's editor.
 
@@ -136,7 +166,7 @@ Mix the 14 small cards in a [Grid card](https://www.home-assistant.io/dashboards
 | Card | What it shows |
 |---|---|
 | [Production Target](examples/standalone/production-target.yaml) | Current output as a percentage of your per-minute goal for a tracked item. |
-| [Bottleneck](examples/standalone/bottleneck.yaml) | The tracked item with the largest negative net rate, or **Balanced** when none are short. |
+| [Bottleneck](examples/standalone/bottleneck.yaml) | Largest negative net rate. Use `sustained_only: true` to ignore short dips. |
 | [Trend](examples/standalone/trend.yaml) | A numeric Satisfactory or Home Assistant sensor and its Recorder history. Defaults to native tick rate over two hours. |
 | [Mini Map](examples/standalone/mini-map.yaml) | A fixed area or a player to follow, with selectable layers and zoom. Tap to open the interactive map. |
 | [Player](examples/standalone/player.yaml) | Online status, coordinates and altitude. Tap to locate the player on the map. |
@@ -149,6 +179,8 @@ Mix the 14 small cards in a [Grid card](https://www.home-assistant.io/dashboards
 Choose **Tile**, **Statistic**, **Gauge**, **Progress bar** or **Sparkline** for single readings. Adjust the orientation, icon placement, label, secondary details, scale and threshold colors. Choose a theme background, a custom color or transparency. The Mini Map has its own map settings and shares the background and tap options.
 
 **History.** Sparklines for numeric entities use Home Assistant history. If history is empty, check Recorder exclusions. Calculated values without a numeric entity and inventory readings use recent samples held in the open card. They reset when the card is reloaded. No additional Recorder configuration is required for live values.
+
+In **Trend**, enable **Compare average with the previous period** (`compare_previous: true`) with the sparkline display. For `hours: 2`, it charts the latest two hours and shows the time-weighted average, the previous two-hour average and their difference in the reading's units. It requests both periods together. Unknown intervals or missing starting values prevent a comparison. Try the [native history grid](examples/grids/history.yaml) with tick rate and player counts.
 
 Start with this native-only grid.
 
@@ -172,7 +204,7 @@ Try the [operations grid with all eight additions and four modes](examples/grids
 | [Server](examples/standalone/server.yaml) | Players, tick rate, tier, game state, phase, schematic, play time and optional administrator Recorder export |
 | [Alerts](examples/standalone/alerts.yaml) | Severity and maximum rows. Server outages, overloads, tripped fuses and nuclear alarms are critical. Other active problems are warnings. |
 | [Power](examples/standalone/power.yaml) | One circuit or all circuits, current and peak headroom, battery charge and discharge estimates, 0–48 hours of history and optional power switches |
-| [Production](examples/standalone/production.yaml) | Item search, shortfall, surplus or demand coverage filters, sorting and row limit |
+| [Production](examples/standalone/production.yaml) | Item search, output comparisons, shortfall, anomaly, surplus or demand coverage filters, sorting and row limit |
 | [Resources](examples/standalone/resources.yaml) | Illustrated grid of raw materials and manufactured items grouped by production steps, with live balances and recipe details |
 | [Storage](examples/standalone/storage.yaml) | Physical stock, containers, Dimensional Depot and fluid buffers with search, fill filters and depletion estimates |
 | [Factory](examples/standalone/factory.yaml) | Building type, summary or individual machines, recipe groups, optional standby controls and row limit |
@@ -229,7 +261,7 @@ Open **Storage** in Operations or add **Satisfactory • Storage** from the card
 | **Dimensional Depot** | Each item's quantity and its [Depot limit](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/Read/getCloudInv.html), kept separate from physical stock. |
 | **Buffers** | [Fluid volume and capacity](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/Read/getFluidBuffer.html) in m³, plus instantaneous inflow, outflow and flow limit in m³/min. |
 
-**Empty in** estimates remaining time from the change between two comparable readings of a declining stock, Depot item or buffer. At a loss of 30 plates per minute, 600 plates would last about 20 minutes. Transfers and manual withdrawals affect this estimate. A changed container set, changed fluid, failed source, paused reading, save change or gap over three factory intervals interrupts the comparison.
+**Empty in** uses the observed rate after two comparable readings. Each further drop gives equal weight to the latest rate and the previous smoothed rate. For example, consecutive losses of 20 and 40 plates/min give a forecast rate of 30/min, so 600 plates would last about 20 minutes. Open a tile for the observed rate, forecast rate and number of intervals. A flat reading or refill ends the forecast. Transfers and manual withdrawals affect it. A changed container set or fluid, failed source, pause, save change or gap over three factory intervals interrupts the comparison.
 
 The card requests data only while visible. Viewers of the same save share one snapshot per factory interval (60 seconds by default). Each source can fail independently. Missing limits appear as a dash. The integration creates no inventory entities or history for this card.
 
@@ -327,14 +359,16 @@ Use a Linux environment supported by Home Assistant Core. The integration has no
 
 ```sh
 python -m pip install homeassistant==2026.12.2 pytest pytest-asyncio ruff
+python -m pip install gazetteer-matcher==1.1.0 hassil==3.13.1 home-assistant-intents==2026.12.1
 python -m pytest
 ruff check custom_components tests
 python tools/package.py
 python tools/build_examples.py
+python tools/build_blueprints.py
 ```
 
-Edit examples under `examples/standalone/`, `examples/grids/` or `examples/cards/` and run `python tools/build_examples.py` to refresh both dashboards and `dist/satisfactory-cards.zip`. The integration package stays separate from the examples.
+Edit examples under `examples/standalone/`, `examples/grids/` or `examples/cards/` and run `python tools/build_examples.py` to refresh both dashboards and `dist/satisfactory-cards.zip`. The integration package stays separate from the examples. Run `python tools/build_blueprints.py` after editing the optional blueprints to refresh `dist/satisfactory-automations.zip`. The second pip command installs the optional Assist test dependencies.
 
-The browser smoke test uses Playwright and Chromium with simulated Home Assistant and FRM data. Install Playwright in a development environment and run `node tests/dashboard.cjs`. It exercises the operations dashboard, all 24 standalone cards, theme changes, history, map popups, control confirmations, narrow grids, picker registration, visual editor changes and save transitions. It writes screenshots in `.test-artifacts/` and never connects to a live HA instance. It also tests picker changes, reconnects, keyboard controls, a narrow mobile view and a simulated 16,001-object map. The [validation workflow](.github/workflows/validate.yml) runs the test suites, verifies both archives and runs the [HACS validation action](https://www.hacs.xyz/docs/publish/action/). It does not publish releases.
+The browser smoke test uses Playwright and Chromium with simulated Home Assistant and FRM data. Install Playwright in a development environment and run `node tests/dashboard.cjs`. It exercises the operations dashboard, all 24 standalone cards, theme changes, history, map popups, control confirmations, narrow grids, picker registration, visual editor changes and save transitions. It writes screenshots in `.test-artifacts/` and never connects to a live HA instance. It also tests picker changes, reconnects, keyboard controls, a narrow mobile view and a simulated 16,001-object map. The [validation workflow](.github/workflows/validate.yml) runs the test suites, verifies all three archives and runs the [HACS validation action](https://www.hacs.xyz/docs/publish/action/). It does not publish releases.
 
 [HA Marketplace](https://www.home-assistant.io/integrations/marketplace/) · [HACS integration requirements](https://www.hacs.xyz/docs/publish/integration/) · [FRM API](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/json.html)

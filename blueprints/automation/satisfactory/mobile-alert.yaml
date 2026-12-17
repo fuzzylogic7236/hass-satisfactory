@@ -1,0 +1,158 @@
+blueprint:
+  name: Satisfactory · Mobile alert
+  description: >-
+    Send an actionable Companion App alert for Server reachable going offline
+    or a Satisfactory problem turning on. Open your dashboard, acknowledge
+    the alert or ask for one reminder. Create one automation per reading and phone.
+    No game controls are used.
+  domain: automation
+  homeassistant:
+    min_version: 2025.6.0
+  input:
+    reading:
+      name: Server reachable or problem sensor
+      selector:
+        entity:
+          filter:
+            - integration: satisfactory
+              domain: binary_sensor
+              device_class: [connectivity, problem]
+    phone:
+      name: Companion App notification action
+      description: Enter the full action name from Developer Tools, such as notify.mobile_app_my_phone.
+      selector:
+        text: {}
+    dashboard:
+      name: Dashboard path
+      description: Use a local Home Assistant path starting with a single slash.
+      default: /lovelace
+      selector:
+        text: {}
+    seconds:
+      name: Ignore faults shorter than
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 3600
+          unit_of_measurement: s
+          mode: box
+    reminder:
+      name: Reminder delay after tapping Remind me
+      default: 600
+      selector:
+        number:
+          min: 1
+          max: 86400
+          unit_of_measurement: s
+          mode: box
+
+# Attribute-only updates never reset the delay. A state change cancels any
+# outstanding wait or reminder, including when a save becomes unavailable.
+mode: restart
+triggers:
+  - trigger: state
+    entity_id: !input reading
+    to: null
+
+actions:
+  - variables:
+      reading: !input reading
+      phone: !input phone
+      path: !input dashboard
+      seconds: !input seconds
+      metric: "{{ state_attr(reading, 'sf_metric') }}"
+      fault: "{{ 'off' if metric == 'online' else 'on' }}"
+      tag: "satisfactory_{{ this.entity_id if this is defined else reading }}"
+      ack: "{{ 'SF_ACK_' ~ context.id }}"
+      later: "{{ 'SF_LATER_' ~ context.id }}"
+      messages:
+        online: Server unreachable
+        fuse: Fuse tripped
+        overload: Grid overloaded
+        draining: Battery discharging
+        peak_risk: Peak demand exceeds capacity
+        generator_warning: Generator warning
+        shortage: Consumption exceeds output
+        sustained_shortage: Sustained shortfall
+        production_anomaly: Production drop
+        problem: Flow problem
+  - condition: template
+    value_template: >-
+      {{ phone is match('^notify[.]mobile_app_[a-z0-9_]+$')
+         and path is match('^/(?!/)[a-zA-Z0-9_./-]*$')
+         and metric in messages and states(reading) in ['on', 'off']
+         and trigger is defined and trigger.from_state is defined
+         and trigger.from_state is not none }}
+  - if:
+      - condition: template
+        value_template: "{{ not is_state(reading, fault) }}"
+    then:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state.state in ['unknown', 'unavailable'] or
+             (trigger.from_state.state == fault and
+             (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() >= seconds) }}
+      - action: "{{ phone }}"
+        data:
+          message: clear_notification
+          data:
+            tag: "{{ tag }}"
+      - stop: Reading recovered
+  - delay:
+      seconds: !input seconds
+  - condition: template
+    value_template: "{{ is_state(reading, fault) }}"
+  - variables:
+      title: "Satisfactory · {{ state_attr(reading, 'friendly_name') or reading }}"
+      message: >-
+        {{ messages[metric] }}{% if metric == 'production_anomaly' %} · down
+        {{ state_attr(reading, 'drop_percent') | float(0) | round(1) }}%
+        {% elif metric == 'sustained_shortage' %} ·
+        {{ state_attr(reading, 'shortfall_minutes') | int(0) }} min{% endif %}
+  - action: "{{ phone }}"
+    data:
+      title: "{{ title }}"
+      message: "{{ message | trim }}"
+      data:
+        tag: "{{ tag }}"
+        actions:
+          - action: URI
+            title: Open dashboard
+            uri: "{{ path }}"
+          - action: "{{ ack }}"
+            title: Acknowledge
+          - action: "{{ later }}"
+            title: Remind me
+  - wait_for_trigger:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ ack }}"
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ later }}"
+    timeout: "00:30:00"
+    continue_on_timeout: false
+  - action: "{{ phone }}"
+    data:
+      message: clear_notification
+      data:
+        tag: "{{ tag }}"
+  - condition: template
+    value_template: "{{ wait.trigger.event.data.action == later }}"
+  - delay:
+      seconds: !input reminder
+  - condition: template
+    value_template: "{{ is_state(reading, fault) }}"
+  - action: "{{ phone }}"
+    data:
+      title: "{{ title }}"
+      message: "Still active · {{ messages[metric] }}"
+      data:
+        tag: "{{ tag }}"
+        actions:
+          - action: URI
+            title: Open dashboard
+            uri: "{{ path }}"

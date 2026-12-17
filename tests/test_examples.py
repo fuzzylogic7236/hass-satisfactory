@@ -82,6 +82,25 @@ def test_picker_presets_match_the_gallery():
             assert types(parsed) == set(PICKER_LEVELS[level])
 
 
+def test_history_and_production_examples():
+    def grid(name):
+        config = yaml.safe_load(
+            (EXAMPLES / "grids" / f"{name}.yaml").read_text(encoding="utf-8")
+        )
+        assert config["type"] == "grid" and not config["square"]
+        return config["cards"]
+
+    history = grid("history")
+    assert {c["metric"] for c in history} == {"averageTickRate", "numConnectedPlayers"}
+    assert all(
+        c["type"] == "custom:satisfactory-trend" and c["compare_previous"]
+        for c in history
+    )
+    tiles, anomalies, shortfalls = grid("production-insights")
+    assert anomalies["filter"] == "anomaly" and shortfalls["filter"] == "sustained"
+    assert tiles["cards"][0]["sustained_only"] and tiles["cards"][2]["show_comparison"]
+
+
 def test_unit_grid_examples():
     kinds = {"metric", "item", "circuit", "pipe", "machine", "stock"}
     additions = {

@@ -1,0 +1,123 @@
+blueprint:
+  name: Satisfactory · Grid backlight
+  description: >-
+    Turn one lit WLED segment into a power gauge. Pick the three readings from
+    the same FRM grid. A tripped fuse takes priority even when load is unknown.
+    The strip keeps its brightness.
+  domain: automation
+  homeassistant:
+    min_version: 2025.6.0
+  input:
+    load:
+      name: Grid load
+      description: Select Load (%) on the circuit you want to monitor.
+      selector:
+        entity:
+          filter:
+            - integration: satisfactory
+              domain: sensor
+    fuse:
+      name: Fuse tripped
+      selector:
+        entity:
+          filter:
+            - integration: satisfactory
+              domain: binary_sensor
+              device_class: problem
+    battery:
+      name: Battery draining
+      description: The integration exposes this even if there is no storage yet.
+      selector:
+        entity:
+          filter:
+            - integration: satisfactory
+              domain: binary_sensor
+              device_class: problem
+    strip:
+      name: Grid indicator
+      description: Use a dedicated RGB or RGBW strip or segment.
+      selector:
+        entity:
+          filter:
+            - integration: wled
+              domain: light
+              supported_features:
+                - light.LightEntityFeature.EFFECT
+    animate:
+      name: Use Breathe for a tripped fuse or draining battery
+      description: Set the WLED secondary color to black for a gentle pulse.
+      default: true
+      selector:
+        boolean: {}
+    only_when:
+      name: Only update while
+      description: Optional conditions such as office occupancy or a gaming toggle.
+      default: []
+      selector:
+        condition: {}
+
+mode: restart
+triggers:
+  - trigger: state
+    entity_id:
+      - !input load
+      - !input fuse
+      - !input battery
+    to: null
+  - trigger: state
+    entity_id: !input strip
+    to: "on"
+  - trigger: homeassistant
+    event: start
+  - trigger: event
+    event_type: automation_reloaded
+
+conditions: !input only_when
+actions:
+  - variables:
+      strip: !input strip
+      load: !input load
+      fuse: !input fuse
+      battery: !input battery
+      animate: !input animate
+  - alias: Check the segment is on and all three readings belong to one grid
+    condition: template
+    value_template: >-
+      {{ is_state(strip, 'on') and 'Solid' in (state_attr(strip, 'effect_list') or [])
+         and device_id(load) is not none
+         and device_id(load) == device_id(fuse) == device_id(battery)
+         and state_attr(load, 'sf_metric') == 'load'
+         and state_attr(fuse, 'sf_metric') == 'fuse'
+         and state_attr(battery, 'sf_metric') == 'draining' }}
+  - variables:
+      band: >-
+        {% if is_state(fuse, 'on') %}tripped
+        {% elif not is_state(fuse, 'off') %}missing
+        {% elif is_number(states(load)) and states(load) | float > 100 %}overload
+        {% elif is_state(battery, 'on') %}draining
+        {% elif not is_state(battery, 'off') or not is_number(states(load)) %}missing
+        {% elif states(load) | float >= 90 %}high
+        {% elif states(load) | float >= 75 %}rising
+        {% else %}normal{% endif %}
+      colors:
+        normal: [0, 255, 185]
+        rising: [255, 165, 20]
+        high: [255, 70, 0]
+        draining: [174, 48, 255]
+        overload: [255, 22, 0]
+        tripped: [255, 0, 0]
+      effect: >-
+        {{ 'Breathe' if animate and band in ['tripped', 'draining']
+           and 'Breathe' in (state_attr(strip, 'effect_list') or []) else 'Solid' }}
+  - alias: Leave the strip alone during outages and within the same band
+    condition: template
+    value_template: >-
+      {{ band in colors and (state_attr(strip, 'effect') != effect
+         or (state_attr(strip, 'rgb_color') or []) | list != colors[band]) }}
+  - action: light.turn_on
+    target:
+      entity_id: !input strip
+    data:
+      rgb_color: "{{ colors[band] }}"
+      effect: "{{ effect }}"
+      transition: 1

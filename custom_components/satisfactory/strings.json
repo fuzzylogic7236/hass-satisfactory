@@ -56,6 +56,8 @@
           "pipe_interval": "Pipe networks (60–3600)",
           "map_interval": "Moving map objects while visible (5–3600)",
           "auto_track": "Automatically track manufactured items",
+          "shortfall_minutes": "Sustained shortfall duration in minutes (1–120)",
+          "output_drop_percent": "Production drop for two polls in percent (1–100)",
           "machines": "Create per-machine sensors and controls",
           "cleanup": "Remove dismantled objects after five minutes of successful checks",
           "track": "Always track",

@@ -132,14 +132,25 @@ export function storage(ctx, pane) {
     content.push(place(row));
     if (source !== "containers") {
       if (row.rate != null) content.push(pair("Observed change / min", fmt(row.rate, 2) + unit));
+      if (row.smoothed_rate != null)
+        content.push(
+          pair(
+            "Forecast rate / min",
+            fmt(row.smoothed_rate, 2) +
+              unit +
+              " · " +
+              row.rate_samples +
+              (row.rate_samples === 1 ? " interval" : " intervals"),
+          ),
+        );
       if (row.minutes > 0) content.push(pair("Estimated empty in", eta(row.minutes), "warn"));
       content.push(
         note(
           data.paused
-            ? "Game paused. Estimates are suspended."
+            ? "Estimates are suspended while the game is paused or the session is unavailable."
             : row.rate == null
               ? "Waiting for consecutive readings of this inventory."
-              : "Estimates assume the last observed change continues. Transfers and manual withdrawals affect this rate.",
+              : "Forecasts smooth consecutive declines. Transfers and manual withdrawals affect the estimate.",
         ),
       );
     }
@@ -283,7 +294,12 @@ export function storage(ctx, pane) {
               detail:
                 fmt(row.amount, 2) +
                 (fluid ? " m³" : " items") +
-                (row.rate == null ? "" : " · " + fmt(row.rate, 2) + "/min"),
+                (row.rate == null
+                  ? ""
+                  : " · " +
+                    fmt(row.smoothed_rate ?? row.rate, 2) +
+                    "/min" +
+                    (row.rate_samples > 1 ? " avg" : "")),
               tone: row.minutes > 0 ? "warn" : "",
               series: row.id,
             }

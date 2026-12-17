@@ -32,6 +32,7 @@ from .const import (
     DOMAIN,
     INTERVALS,
     PICKER_LEVELS,
+    PRODUCTION_LIMITS,
     RECORDING_PROFILES,
 )
 from .recording import recording_profile
@@ -156,9 +157,11 @@ class PollingOptions(config_entries.OptionsFlowWithReload):
     """Tune polling, tracking, recording and machine entity volume."""
 
     async def async_step_init(self, user_input=None):
-        if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
         opts = self.config_entry.options
+        if user_input is not None:
+            # Preserve thresholds when editing native options with FRM switched off.
+            limits = {key: opts[key] for key in PRODUCTION_LIMITS if key in opts}
+            return self.async_create_entry(title="", data={**limits, **user_input})
         fields = {
             vol.Required(
                 CONF_CARD_PICKER, default=opts.get(CONF_CARD_PICKER, "full")
@@ -195,6 +198,11 @@ class PollingOptions(config_entries.OptionsFlowWithReload):
                 for key, (default, minimum) in INTERVALS.items()
             }
         )
+        if self.config_entry.data.get(CONF_FRM_ENABLED):
+            for key, (default, maximum) in PRODUCTION_LIMITS.items():
+                fields[vol.Required(key, default=opts.get(key, default))] = vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=maximum)
+                )
         fields[
             vol.Required(CONF_RECORDING_PROFILE, default=recording_profile(opts))
         ] = SelectSelector(

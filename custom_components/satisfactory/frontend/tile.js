@@ -126,9 +126,58 @@ function plot(holder, points, start, now, empty) {
   holder.replaceChildren(graph);
 }
 
+// The history API defaults to one day from the start when no end is supplied.
+export function historyPath(start, end, states) {
+  return (
+    "history/period/" +
+    new Date(start).toISOString() +
+    "?no_attributes&end_time=" +
+    encodeURIComponent(new Date(end).toISOString()) +
+    "&filter_entity_id=" +
+    states.map((s) => encodeURIComponent(s.entity_id)).join(",")
+  );
+}
+
+// Recorder sends state changes, so each value contributes for its actual duration.
+// A missing start state or an unknown interval makes the average unknowable.
+function periodAverage(points, start, end) {
+  let cursor = start,
+    value,
+    sum = 0;
+  for (const [time, next] of points) {
+    if (!Number.isFinite(time)) return null;
+    if (time >= end) break;
+    if (time > cursor) {
+      if (!Number.isFinite(value)) return null;
+      sum += (time - cursor) * value;
+      cursor = time;
+    }
+    value = next;
+  }
+  return Number.isFinite(value) ? (sum + (end - cursor) * value) / (end - start) : null;
+}
+
+function comparePeriods(points, start, end) {
+  const previous = periodAverage(points, start - (end - start), start);
+  const current = periodAverage(points, start, end);
+  if (previous == null || current == null) return "Incomplete comparison history";
+  const change = current - previous;
+  return (
+    "Avg " +
+    fmt(current, 2) +
+    " · Previous " +
+    fmt(previous, 2) +
+    " (" +
+    (change > 0 ? "+" : "") +
+    fmt(change, 2) +
+    ")"
+  );
+}
+
 function sparkline(ctx, holder, opts) {
   const { card, config } = ctx;
   const duration = config.hours * 3600000;
+  const compare = card.kind === "trend" && config.compare_previous;
   const state = opts.historyState === undefined ? opts.state : opts.historyState;
   const key = JSON.stringify([
     card.hass.user?.id,
@@ -136,6 +185,7 @@ function sparkline(ctx, holder, opts) {
     ctx.save,
     state?.entity_id,
     config.hours,
+    compare,
     opts.series || opts.label,
   ]);
   if (!state) {
@@ -151,28 +201,38 @@ function sparkline(ctx, holder, opts) {
     visible = false;
   const refresh = async () => {
     if (stopped || !visible || document.hidden) return;
-    const now = Date.now(),
-      start = now - duration;
+    const now = Date.now();
     try {
       if (card.trend?.key !== key || now - card.trend.stamp >= 60000) {
-        const path =
-          "history/period/" +
-          new Date(start).toISOString() +
-          "?no_attributes&filter_entity_id=" +
-          encodeURIComponent(state.entity_id);
+        const path = historyPath(now - duration * (compare ? 2 : 1), now, [state]);
         card.trend = { key, stamp: now, request: card.hass.callApi("GET", path) };
       }
-      const data = await card.trend.request;
-      if (stopped) return;
+      const cached = card.trend;
+      const data = await cached.request;
+      if (stopped || cached !== card.trend) return;
+      const end = cached.stamp,
+        start = end - duration;
       const series = data.find((rows) => rows[0]?.entity_id === state.entity_id) || [];
       const scale = opts.historyScale ?? 1;
       const points = series.map((row) => [
         Date.parse(row.last_changed || row.last_updated),
-        Number(row.state) * scale,
+        row.state == null || row.state === "" ? NaN : Number(row.state) * scale,
       ]);
-      if (points.length && Number.isFinite(Number(state.state)))
-        points.push([now, Number(state.state) * scale]);
-      plot(holder, points, start, now, "No recorded history");
+      // Carry only the last known value into the graph at the left edge.
+      const before = points.findLast(([time]) => time <= start);
+      const visiblePoints = points.filter(([time]) => time > start && time <= end);
+      if (before) visiblePoints.unshift([start, before[1]]);
+      if (visiblePoints.length && Number.isFinite(Number(state.state)))
+        visiblePoints.push([end, Number(state.state) * scale]);
+      plot(holder, visiblePoints, start, end, "No recorded history");
+      if (compare && holder.querySelector("svg"))
+        holder.append(
+          box(
+            "sub comparison",
+            comparePeriods(points, start, end),
+            config.metric === "totalGameDuration" ? " · seconds" : null,
+          ),
+        );
     } catch {
       if (!stopped) holder.textContent = "History unavailable";
     }

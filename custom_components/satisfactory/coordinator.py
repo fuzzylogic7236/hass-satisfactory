@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from hashlib import sha256
 from time import monotonic
@@ -25,6 +25,7 @@ from .metrics import (
     server_readings,
 )
 from .pipes import networks
+from .production import ProductionHistory
 from .recording import recording_profile
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ class Processed:
 
     rows: list
     groups: dict
+    sample_epoch: int | None = None
 
 
 def pipe_readings(pipes, sources):
@@ -75,6 +77,7 @@ class Feed(DataUpdateCoordinator):
         self.source = source
 
     async def _frm_data(self):
+        epoch = self.hub.sample_epoch
         rows = await self.hub.frm.rows(self.source)
         if self.source in FACTORY:
             return Processed(
@@ -89,6 +92,7 @@ class Feed(DataUpdateCoordinator):
                 await self.hub.hass.async_add_executor_job(
                     items, rows, self.hub.options
                 ),
+                sample_epoch=epoch,
             )
         return rows
 
@@ -131,6 +135,13 @@ class Hub:
         self.pipe_task = None
         self.feeds = {}
         self.closed = False
+        self.production = (
+            ProductionHistory(self.options, self.interval("factory_interval"))
+            if frm
+            else None
+        )
+        self.sampling = False
+        self.sample_epoch = 0
         self.writable = bool(frm and frm.token)
         self.markers = MarkerBook(hass, entry.entry_id) if frm else None
         self.map_interval = self.interval("map_interval")
@@ -178,6 +189,7 @@ class Hub:
         self.world = name
         self.snapshots.clear()
         self.cache.clear()
+        self.production.clear()
         # Replace counters so in-flight replies cannot update the new save.
         self.health = {
             key: state
@@ -196,12 +208,45 @@ class Hub:
                 self.hass, self._refresh_world(), "Satisfactory world"
             )
 
+    def _check_sampling(self):
+        """Interrupt comparisons immediately even when a pause fits between polls."""
+        session = self.feeds["getSessionInfo"]
+        native = self.feeds["server"].data or {}
+        running = bool(
+            self.save
+            and session.last_update_success
+            and session.data
+            and not session.data[0].get("IsPaused")
+            and not native.get("isGamePaused")
+            and native.get("isGameRunning") is not False
+        )
+        if self.sampling == running:
+            return
+        self.sampling = running
+        self.sample_epoch += 1
+        self.cache.pop("storage", None)
+        if not running:
+            self.production.clear()
+            for uid in self.record_ids.get(("getProdStats", self.save), ()):
+                rec = self.records[uid]
+                if not rec.available:
+                    continue
+                if rec.metric in ("sustained_shortage", "production_anomaly"):
+                    rec.reading = replace(rec.reading, value=None, attrs={})
+                elif rec.metric == "made" and rec.reading.attrs:
+                    rec.reading = replace(rec.reading, attrs={})
+                else:
+                    continue
+                self._signal(uid)
+
     def publish(self, source):
         if self.closed:
             return
         feed = self.feeds[source]
         rows = feed.data if feed.last_update_success else None
         if source == "server":
+            if self.frm:
+                self._check_sampling()
             props = server_readings(rows or {})
             props["online"] = Reading(
                 "Server reachable",
@@ -221,6 +266,7 @@ class Hub:
                 self._world(session)
             elif rows == []:
                 self._world({})
+            self._check_sampling()
             props = {
                 "ready": Reading(
                     "World ready", bool(session), platform="binary_sensor"
@@ -259,11 +305,20 @@ class Hub:
         if source == "getFactory":
             self.cache.pop("lines", None)
         if rows is None:
+            if source == "getProdStats":
+                self.production.clear()
             self.snapshots.pop(source, None)
             self._apply(source, self.save, {}, False)
         else:
             if isinstance(rows, Processed):
                 values = rows.groups
+                if source == "getProdStats":
+                    # Keep raw rates visible but do not seed a new baseline with
+                    # a poll that was already in flight when play resumed.
+                    comparable = (
+                        self.sampling and rows.sample_epoch == self.sample_epoch
+                    )
+                    self.production.update(values, monotonic() if comparable else None)
                 rows = rows.rows
             elif source == "getPower":
                 values = circuits(rows)

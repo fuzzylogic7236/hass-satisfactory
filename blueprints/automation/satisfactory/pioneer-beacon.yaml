@@ -1,0 +1,94 @@
+blueprint:
+  name: Satisfactory · Pioneer beacon
+  description: >-
+    A rainbow rolls across a lit WLED segment when the player count rises.
+    A scanner sweeps when it falls. Only the effect changes, then the previous
+    effect returns. Uses the native server API and needs no game mods.
+  domain: automation
+  homeassistant:
+    min_version: 2025.6.0
+  input:
+    players:
+      name: Connected players
+      description: Select the native Connected players count for your server.
+      selector:
+        entity:
+          filter:
+            - integration: satisfactory
+              domain: sensor
+    strip:
+      name: Beacon light
+      description: Choose a WLED strip or segment with Rainbow and Scan effects.
+      selector:
+        entity:
+          filter:
+            - integration: wled
+              domain: light
+              supported_features:
+                - light.LightEntityFeature.EFFECT
+    seconds:
+      name: Effect duration
+      default: 6
+      selector:
+        number:
+          min: 1
+          max: 30
+          unit_of_measurement: s
+    departures:
+      name: Also signal departures
+      default: true
+      selector:
+        boolean: {}
+    only_when:
+      name: Only signal while
+      description: Optional conditions such as office occupancy or a gaming toggle.
+      default: []
+      selector:
+        condition: {}
+
+# Do not capture a temporary cue as the previous effect on another count change.
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: state
+    entity_id: !input players
+    to: null
+
+conditions: !input only_when
+actions:
+  - alias: Ignore startup, reconnects and attribute changes
+    condition: template
+    value_template: >-
+      {{ trigger is defined and trigger.from_state is defined
+         and trigger.from_state is not none and trigger.to_state is not none
+         and trigger.to_state.attributes.get('sf_metric') == 'numConnectedPlayers'
+         and is_number(trigger.from_state.state) and is_number(trigger.to_state.state)
+         and trigger.from_state.state | int != trigger.to_state.state | int }}
+  - variables:
+      strip: !input strip
+      departures: !input departures
+      joined: "{{ trigger.to_state.state | int > trigger.from_state.state | int }}"
+      cue: "{{ 'Rainbow' if joined else 'Scan' }}"
+      previous: "{{ state_attr(strip, 'effect') }}"
+      effects: "{{ state_attr(strip, 'effect_list') or [] }}"
+  - condition: template
+    value_template: >-
+      {{ is_state(strip, 'on') and (joined or departures)
+         and cue in effects and previous in effects and cue != previous }}
+  - action: light.turn_on
+    target:
+      entity_id: !input strip
+    data:
+      effect: "{{ cue }}"
+  - wait_template: "{{ not is_state(strip, 'on') }}"
+    timeout:
+      seconds: !input seconds
+  - alias: Respect a power-off or a different effect chosen during the cue
+    condition: template
+    value_template: >-
+      {{ not wait.completed and is_state(strip, 'on') and state_attr(strip, 'effect') == cue }}
+  - action: light.turn_on
+    target:
+      entity_id: !input strip
+    data:
+      effect: "{{ previous }}"

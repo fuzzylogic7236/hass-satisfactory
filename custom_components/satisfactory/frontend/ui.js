@@ -104,6 +104,7 @@ nav button:hover,.link:hover{color:var(--ink);background:transparent}.link{color
 .session-stats .value{overflow-wrap:anywhere}
 @container(min-width:681px){.stats.session-stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .good{color:var(--live)}.warn{color:var(--orange)}.bad{color:var(--red)}
+.production-signal{display:grid;gap:5px}.production-signal div .link{color:inherit;font-size:12px;text-decoration:none}.production-signal div .link:hover{text-decoration:underline}
 .scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;color:var(--ink);font:inherit}
 th,td{text-align:right;padding:11px 12px;border-bottom:1px solid var(--line)}th{color:var(--sub);font-size:12px;font-weight:500}
 td:first-child,th:first-child{text-align:left;padding-left:1px}td:last-child,th:last-child{padding-right:1px}

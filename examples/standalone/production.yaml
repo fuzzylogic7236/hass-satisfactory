@@ -4,3 +4,4 @@ filter: all
 sort: net
 limit: 8
 show_search: true
+show_comparison: true

@@ -73,6 +73,8 @@ def test_recording_policy(profile):
         ("getSwitches", "state"),
         ("getPipes", "problem"),
         ("getProdStats", "shortage"),
+        ("getProdStats", "sustained_shortage"),
+        ("getProdStats", "production_anomaly"),
     ]:
         assert should_record(profile, source, "1", metric)
     assert should_record(profile, "getGenerators", "summary", "generator_warning")

@@ -1,0 +1,108 @@
+blueprint:
+  name: Satisfactory · Ask for a factory briefing
+  description: >-
+    Ask Assist “How is the factory?” or “What time is it in Satisfactory?”
+    The reply goes back to the device that asked. Choose Piper in that device's
+    Assist pipeline for a local spoken response. Create one copy per set of phrases.
+  domain: automation
+  homeassistant:
+    min_version: 2025.6.0
+  input:
+    server:
+      name: Server reachable
+      description: Picks the server for the briefing. Connected players and Tech tier are found automatically.
+      selector:
+        entity:
+          filter:
+            - integration: satisfactory
+              domain: binary_sensor
+              device_class: connectivity
+    load:
+      name: Grid load
+      description: Optional. Pick Load (%) on one FRM circuit to include power and fuse status.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - integration: satisfactory
+              domain: sensor
+    status_phrase:
+      name: Factory question
+      description: Enter a phrase without punctuation.
+      default: how is the factory
+      selector:
+        text: {}
+    time_phrase:
+      name: Game clock question
+      description: Requires FRM Game time. Use a different phrase for each server.
+      default: what time is it in satisfactory
+      selector:
+        text: {}
+
+mode: parallel
+triggers:
+  - trigger: conversation
+    command: !input status_phrase
+    id: briefing
+  - trigger: conversation
+    command: !input time_phrase
+    id: clock
+
+actions:
+  - variables:
+      server: !input server
+      load: !input load
+      answer: >-
+        {% if is_state(server, 'off') %}
+          The Satisfactory server is unreachable.
+        {% elif not is_state(server, 'on') or state_attr(server, 'sf_metric') != 'online' %}
+          I can't read the server status right now.
+        {% else %}
+          {% set device = device_id(server) %}
+          {% set readings = expand(device_entities(device) if device else [])
+             | selectattr('attributes.sf_metric', 'defined') | list %}
+          {% if trigger.id == 'clock' %}
+            {% set clock = readings | selectattr('attributes.sf_metric', 'eq', 'clock')
+               | map(attribute='state') | first | default('') %}
+            {% if clock is match('^([01][0-9]|2[0-3]):[0-5][0-9]$') %}
+              {% set hour = clock[:2] | int %}
+              It's {{ hour % 12 or 12 }}:{{ clock[3:] }} {{ 'A.M.' if hour < 12 else 'P.M.' }} in Satisfactory.
+            {% else %}
+              The game clock is unavailable. Check that a save is loaded and factory monitoring is connected.
+            {% endif %}
+          {% else %}
+            {% set players = readings | selectattr('attributes.sf_metric', 'eq', 'numConnectedPlayers')
+               | map(attribute='state') | first | default('') %}
+            {% set tier = readings | selectattr('attributes.sf_metric', 'eq', 'techTier')
+               | map(attribute='state') | first | default('') %}
+            The factory is online.
+            {% if is_number(players) %}
+              {% if players | int == 0 %}No pioneers are connected.
+              {% elif players | int == 1 %}One pioneer is connected.
+              {% else %}{{ players | int }} pioneers are connected.{% endif %}
+            {% endif %}
+            {% if is_number(tier) %}Tech tier {{ tier | int }}.{% endif %}
+            {% if load %}
+              {% if state_attr(load, 'sf_metric') == 'load'
+                    and state_attr(load, 'sf_entry') == state_attr(server, 'sf_entry') %}
+                {% set grid = device_id(load) %}
+                {% set alarms = expand(device_entities(grid) if grid else [])
+                   | selectattr('state', 'eq', 'on') | selectattr('attributes.sf_metric', 'defined')
+                   | map(attribute='attributes.sf_metric') | list %}
+                {% if 'fuse' in alarms %}
+                  The grid fuse has tripped.
+                {% else %}
+                  {% if is_number(states(load)) %}
+                    Grid load is {{ states(load) | float | round | int }} percent.
+                  {% else %}
+                    Grid load is unavailable.
+                  {% endif %}
+                  {% if 'draining' in alarms %}Battery reserves are draining.{% endif %}
+                {% endif %}
+              {% else %}
+                I can't read the selected grid for this server.
+              {% endif %}
+            {% endif %}
+          {% endif %}
+        {% endif %}
+  - set_conversation_response: "{{ answer.split() | join(' ') }}"

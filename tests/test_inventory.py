@@ -114,11 +114,29 @@ def test_estimates_need_comparable_readings():
     assert malformed["unavailable"] == ["containers", "depot"]
 
 
+def test_forecasts_smooth_only_consecutive_declines():
+    first = inventory_snapshot(data(600))
+    second = inventory_snapshot(data(500), first, 60)
+    third = inventory_snapshot(data(460), second, 120)
+    for name in ("stock", "depot", "buffers"):
+        row = third[name][0]
+        assert row["rate"] == -20 and row["smoothed_rate"] == -60
+        assert row["rate_samples"] == 2 and row["minutes"] == row["amount"] / 60
+    for amount in (460, 600):
+        reset = inventory_snapshot(data(amount), third, 60)
+        assert "minutes" not in reset["stock"][0]
+        new = inventory_snapshot(data(amount - 10), reset, 60)
+        assert new["stock"][0]["rate_samples"] == 1
+        assert new["stock"][0]["smoothed_rate"] == -10
+
+
 def setup_hub(tmp_path):
     hass = HomeAssistant(str(tmp_path))
     hub = SimpleNamespace(
         hass=hass,
         generation=0,
+        sampling=True,
+        sample_epoch=0,
         save="one",
         closed=False,
         cache={},
@@ -136,6 +154,21 @@ def setup_hub(tmp_path):
     )
     hass.data["satisfactory"] = {"entry": hub}
     return hub
+
+
+@pytest.mark.asyncio
+async def test_pause_interrupts_inflight_comparison(tmp_path):
+    hub = setup_hub(tmp_path)
+
+    async def pause(endpoint):
+        hub.sampling = False
+        hub.sample_epoch += 1
+        return []
+
+    hub.frm.rows.side_effect = pause
+    with pytest.raises(APIError, match="Session state changed"):
+        await get_storage(hub)
+    assert "storage" not in hub.cache
 
 
 @pytest.mark.asyncio
@@ -165,7 +198,8 @@ async def test_inventory_requests_share_cache_and_fail_independently(tmp_path):
         now.return_value = 500
         readings = data(450)
         assert "minutes" not in (await get_storage(hub))["stock"][0]
-        hub.feeds["server"].data = {"isGamePaused": True}
+        hub.sampling = False
+        hub.sample_epoch += 1
         assert (await get_storage(hub))["paused"]
 
 

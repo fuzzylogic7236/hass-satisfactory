@@ -1,0 +1,92 @@
+blueprint:
+  name: Satisfactory · Factory watch
+  description: >-
+    Post one Home Assistant notification for a sustained fault and dismiss it
+    after recovery. Watch the native server connection or an FRM fuse,
+    overload, peak risk, generator warning, battery drain, item shortfall,
+    sustained shortfall, production anomaly or pipe problem. Create one
+    automation for each fault you care about.
+  domain: automation
+  homeassistant:
+    min_version: 2025.6.0
+  input:
+    reading:
+      name: Server reachable or problem sensor
+      description: Server reachable alerts when off. Problem sensors alert when on.
+      selector:
+        entity:
+          filter:
+            - integration: satisfactory
+              domain: binary_sensor
+              device_class: connectivity
+            - integration: satisfactory
+              domain: binary_sensor
+              device_class: problem
+    seconds:
+      name: Ignore faults shorter than
+      description: Try 0 for a fuse, 60 for connectivity or 180 for an item shortfall.
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 3600
+          mode: box
+          unit_of_measurement: s
+    extra_actions:
+      name: Also run when a fault persists
+      description: Optional. Send a phone notification or run another local action.
+      default: []
+      selector:
+        action: {}
+
+# A state change cancels a pending delay, even if a poll becomes unavailable.
+mode: restart
+triggers:
+  - trigger: state
+    entity_id: !input reading
+    to: null
+  - trigger: homeassistant
+    event: start
+  - trigger: event
+    event_type: automation_reloaded
+
+actions:
+  - variables:
+      reading: !input reading
+      seconds: !input seconds
+      metric: "{{ state_attr(reading, 'sf_metric') }}"
+      fault: "{{ 'off' if metric == 'online' else 'on' }}"
+      notice: "satisfactory_watch_{{ reading.split('.')[1] }}"
+      advice:
+        online: The server is unreachable. Check the server and its LAN connection.
+        fuse: The fuse has tripped. Check generation and peak demand before resetting it.
+        overload: Power draw exceeds capacity. Check headroom and battery reserves.
+        draining: Storage is discharging. Check battery time to empty on the Power card.
+        shortage: Consumption exceeds production. Check the item's net rate on the Production card.
+        sustained_shortage: Consumption has exceeded production for the configured duration. Check the Bottleneck card.
+        production_anomaly: Output has dropped for two polls. Check input supply, power and full output belts.
+        peak_risk: Maximum demand exceeds capacity. Check the grid's peak headroom.
+        generator_warning: Check fuel, waste and generator diagnostics on the Factory card.
+        problem: Check flow, fill and supply on the Fluids card.
+  - condition: template
+    value_template: "{{ metric in advice and states(reading) in ['on', 'off'] }}"
+  - if:
+      - condition: template
+        value_template: "{{ is_state(reading, fault) }}"
+    then:
+      - delay:
+          seconds: !input seconds
+      - condition: template
+        value_template: "{{ is_state(reading, fault) }}"
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ notice }}"
+          title: "Satisfactory · {{ state_attr(reading, 'friendly_name') or reading }}"
+          message: >-
+            {{ advice[metric] }}
+            {% if seconds > 0 %}Active for at least {{ seconds | int }} seconds.{% endif %}
+      - sequence: !input extra_actions
+    else:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "{{ notice }}"

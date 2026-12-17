@@ -17,6 +17,8 @@ class MetricBinary(MetricEntity, BinarySensorEntity):
         super().__init__(hub, uid)
         if self.record.metric in (
             "shortage",
+            "sustained_shortage",
+            "production_anomaly",
             "problem",
             "fuse",
             "overload",

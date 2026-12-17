@@ -98,6 +98,8 @@ async function test() {
               stack: 200,
               locations: 1,
               rate: [-30, 12, 5, -1, 0, 100, 0, 0][i],
+              smoothed_rate: i === 0 ? -30 : null,
+              rate_samples: i === 0 ? 3 : null,
               minutes: i === 0 ? 20 : i === 3 ? 48 : null,
             }));
             return {
@@ -375,6 +377,10 @@ async function test() {
     await tiles.first().click();
     await page.getByRole("dialog").getByText("Storage Container · 0").waitFor();
     await page.getByRole("dialog").getByText("20 min").waitFor();
+    await page
+      .getByRole("dialog")
+      .getByText(/3 intervals/)
+      .waitFor();
     await page.getByRole("dialog").getByText("Close").click();
     await page.getByRole("button", { name: "Containers", exact: true }).click();
     await page.getByLabel("Inventory filter").selectOption("full");
@@ -421,6 +427,7 @@ async function test() {
     await require("./cards.cjs")(page, out);
     await require("./units.cjs")(page, out);
     await require("./singles.cjs")(page, out);
+    await require("./insights.cjs")(page, out);
     await require("./markers.cjs")(page, out);
     await require("./health.cjs")(page, out);
     assert.deepEqual(errors, []);

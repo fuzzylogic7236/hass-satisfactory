@@ -6,6 +6,11 @@ import { unitTile, dialog, openMap } from "./tile.js";
 const live = (s) => s && !["unavailable", "unknown"].includes(s.state);
 const num = (s) => (live(s) && Number.isFinite(Number(s.state)) ? Number(s.state) : null);
 const on = (s) => s?.state === "on";
+export function outputChange(g) {
+  const change = g.made?.attributes.change_percent;
+  if (!live(g.made) || !Number.isFinite(change)) return "—";
+  return (change > 0 ? "+" : "") + fmt(change) + "%";
+}
 const percent = (n) => (n == null ? "—" : fmt(n) + "%");
 const units = {
   BatteryPercent: "%",
@@ -297,6 +302,21 @@ export function renderUnit(ctx, pane, definition) {
       detail = "Net " + fmt(num(group.net)) + "/min";
       if (key === "coverage" && state.attributes.potential_shortfall > 0) tone = "warn";
     }
+    if (config.show_comparison) {
+      const average = group.made?.attributes.previous_average;
+      detail =
+        live(group.made) && Number.isFinite(average)
+          ? "Prior avg " +
+            fmt(average, 2) +
+            "/min" +
+            (average > 0 && !on(group.production_anomaly) ? " (" + outputChange(group) + ")" : "")
+          : "Waiting for five prior output readings";
+    }
+    if (on(group.production_anomaly)) {
+      const { drop_percent, baseline_rate } = group.production_anomaly.attributes;
+      detail = "Down " + fmt(drop_percent) + "% from " + fmt(baseline_rate, 2) + "/min · " + detail;
+      if (tone !== "bad") tone = "warn";
+    }
   } else if (kind === "machine") {
     const a = group.status.attributes;
     if (key !== "status") label += " · " + reading;
@@ -348,6 +368,7 @@ export function renderUnit(ctx, pane, definition) {
 function production(ctx, pane) {
   const { card, config } = ctx;
   const target = card.kind === "production-target";
+  const sustained = !target && config.sustained_only;
   const rows = ctx.groups.filter((g) => g.source === "getProdStats");
   const g = target
     ? findUnit(
@@ -355,8 +376,13 @@ function production(ctx, pane) {
         config.item,
       )
     : rows
-        .filter((g) => num(g.net) != null)
-        .sort((a, b) => num(a.net) - num(b.net) || a.label.localeCompare(b.label))[0];
+        .filter((g) => num(g.net) != null && (!sustained || live(g.sustained_shortage)))
+        .sort(
+          (a, b) =>
+            (sustained && Number(on(b.sustained_shortage)) - Number(on(a.sustained_shortage))) ||
+            num(a.net) - num(b.net) ||
+            a.label.localeCompare(b.label),
+        )[0];
   const state = target ? g?.made : g?.net;
   if (num(state) == null) {
     pane.append(
@@ -369,9 +395,9 @@ function production(ctx, pane) {
     return;
   }
   const amount = num(state);
-  const healthy = !target && amount >= 0;
+  const healthy = !target && (amount >= 0 || (sustained && !on(g.sustained_shortage)));
   const images = config.show_icon && !healthy ? icons(ctx) : null;
-  const numeric = target ? (100 * amount) / config.target_rate : Math.max(0, -amount);
+  const numeric = target ? (100 * amount) / config.target_rate : healthy ? 0 : -amount;
   const opts = target
     ? {
         value: fmt(numeric) + "%",
@@ -382,19 +408,29 @@ function production(ctx, pane) {
         historyScale: 100 / config.target_rate,
       }
     : {
-        value: healthy ? "Balanced" : fmt(amount, 2),
+        value: healthy ? (sustained ? "Clear" : "Balanced") : fmt(amount, 2),
         unit: healthy ? "" : "/min",
         tone: healthy ? "good" : "bad",
         detail: healthy
-          ? "No tracked shortfalls"
-          : "Made " + fmt(num(g.made)) + " · Used " + fmt(num(g.used)),
-        state: healthy ? null : state,
+          ? sustained
+            ? "No sustained shortfalls"
+            : "No tracked shortfalls"
+          : on(g.sustained_shortage)
+            ? "Short for " + fmt(g.sustained_shortage.attributes.shortfall_minutes) + " min"
+            : "Made " + fmt(num(g.made)) + " · Used " + fmt(num(g.used)),
+        state: healthy ? null : sustained ? g.sustained_shortage : state,
         historyState: null,
-        series: "worst-deficit",
+        series: sustained ? "sustained-deficit" : "worst-deficit",
         onclick: healthy
           ? () =>
               dialog(ctx, "Material balance", (body) => {
-                body.append(note("No tracked items have a negative net rate."));
+                body.append(
+                  note(
+                    sustained
+                      ? "No tracked shortfalls have reached the configured duration."
+                      : "No tracked items have a negative net rate.",
+                  ),
+                );
               })
           : null,
       };

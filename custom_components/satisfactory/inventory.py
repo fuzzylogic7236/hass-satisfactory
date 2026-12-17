@@ -106,7 +106,13 @@ def _rates(current, previous, elapsed):
             rate = (row["amount"] - before["amount"]) * 60 / elapsed
             row["rate"] = rate
             if rate < -1e-6 and row["amount"] > 0:
-                row["minutes"] = row["amount"] / -rate
+                # Exponential average over this run of falling readings. A refill
+                # or flat interval ends the run, so it cannot skew a future ETA.
+                prior = before.get("smoothed_rate", rate)
+                smooth = (rate + prior) / 2
+                row["smoothed_rate"] = smooth
+                row["rate_samples"] = before.get("rate_samples", 0) + 1
+                row["minutes"] = row["amount"] / -smooth
 
 
 def inventory_snapshot(data, previous=None, elapsed=None, paused=False):
@@ -143,6 +149,8 @@ def inventory_snapshot(data, previous=None, elapsed=None, paused=False):
 async def get_storage(hub):
     """Coalesce simultaneous viewers, including failed reads, without background polling."""
     generation = hub.generation
+    epoch = hub.sample_epoch
+    paused = not hub.sampling
     interval = hub.interval("factory_interval")
 
     async def read(endpoint):
@@ -154,20 +162,15 @@ async def get_storage(hub):
     def check_save():
         if hub.closed or generation != hub.generation or not hub.save:
             raise APIError("Save changed")
-
-    def paused():
-        session = hub.feeds["getSessionInfo"].data or []
-        native = hub.feeds["server"].data or {}
-        return bool(
-            (session and session[0].get("IsPaused")) or native.get("isGamePaused")
-        )
+        if epoch != hub.sample_epoch:
+            raise APIError("Session state changed")
 
     async with hub.locks.setdefault("storage", asyncio.Lock()):
         check_save()
         stamp, previous = hub.cache.get("storage", (0, None))
         if (
             previous is not None
-            and paused() == previous["paused"]
+            and paused == previous["paused"]
             and monotonic() - stamp < interval
         ):
             return previous
@@ -179,7 +182,7 @@ async def get_storage(hub):
             dict(zip(SOURCES, rows, strict=True)),
             previous if now - stamp <= 3 * interval else None,
             now - stamp,
-            paused(),
+            paused,
         )
         check_save()
         hub.cache["storage"] = (now, result)

@@ -1,0 +1,190 @@
+blueprint:
+  name: Satisfactory · Piper announcer
+  description: >-
+    Speak player arrivals and departures, server outages or factory faults.
+    Create one automation per reading. Choose a media player and Piper, or
+    an Assist satellite whose voice pipeline uses Piper. English messages.
+  domain: automation
+  homeassistant:
+    min_version: 2025.6.0
+  input:
+    reading:
+      name: Satisfactory event
+      description: >-
+        Pick Connected players, Server reachable, Fuse tripped, Overload,
+        Battery draining, Shortfall, Sustained shortfall, Production anomaly,
+        Peak risk, Generator warning or Flow problem.
+      selector:
+        entity:
+          filter:
+            - integration: satisfactory
+              domain: sensor
+            - integration: satisfactory
+              domain: binary_sensor
+              device_class: [connectivity, problem]
+    speaker:
+      name: Announcement destination
+      description: Choose a media player or an Assist satellite that supports announcements.
+      selector:
+        entity:
+          filter:
+            - domain: media_player
+            - domain: assist_satellite
+    piper:
+      name: Piper text-to-speech engine
+      description: Required for a media player. Leave blank for an Assist satellite.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: tts
+    seconds:
+      name: Wait for a stable reading
+      description: Try 0 for players or fuses, 45 for batteries and 180 for item shortfalls.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 3600
+          mode: box
+          unit_of_measurement: s
+    all_clear:
+      name: Also announce recoveries or departures
+      default: false
+      selector:
+        boolean: {}
+    start:
+      name: Start speaking at local time
+      default: "08:00:00"
+      selector:
+        time: {}
+    end:
+      name: Stop speaking at local time
+      default: "22:00:00"
+      selector:
+        time: {}
+    only_when:
+      name: Only speak while
+      description: Optional. Add office occupancy, a gaming toggle or a speaker state condition.
+      default: []
+      selector:
+        condition: {}
+
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: state
+    entity_id: !input reading
+    to: null
+    for:
+      seconds: !input seconds
+
+conditions: !input only_when
+actions:
+  - condition: time
+    after: !input start
+    before: !input end
+  - alias: Require a real transition between two live readings
+    condition: template
+    value_template: >-
+      {{ trigger is defined and trigger.from_state is defined
+         and trigger.from_state is not none and trigger.to_state is not none
+         and trigger.from_state.state not in ['unknown', 'unavailable']
+         and trigger.from_state.attributes.get('sf_metric') == trigger.to_state.attributes.get('sf_metric')
+         and is_state(trigger.entity_id, trigger.to_state.state) }}
+  - variables:
+      reading: !input reading
+      speaker: !input speaker
+      piper: !input piper
+      all_clear: !input all_clear
+      seconds: !input seconds
+      metric: "{{ state_attr(reading, 'sf_metric') }}"
+      label: "{{ state_attr(reading, 'sf_label') or state_attr(reading, 'friendly_name') or 'Factory' }}"
+      old: "{{ trigger.from_state.state }}"
+      current: "{{ trigger.to_state.state }}"
+      fault: "{{ 'off' if metric == 'online' else 'on' }}"
+      # Avoid announcing recovery from a fault that was too short to report.
+      lasted: "{{ (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() }}"
+  - condition: template
+    value_template: >-
+      {% if metric == 'numConnectedPlayers' %}
+        {{ is_number(old) and is_number(current) and
+           (current | int > old | int or (all_clear and current | int < old | int)) }}
+      {% else %}
+        {{ metric in ['online', 'draining', 'fuse', 'overload', 'shortage', 'problem',
+                      'peak_risk', 'generator_warning', 'sustained_shortage', 'production_anomaly']
+           and old in ['on', 'off'] and current in ['on', 'off']
+           and (current == fault or (all_clear and lasted >= seconds)) }}
+      {% endif %}
+  - variables:
+      message: >-
+        {% if metric == 'numConnectedPlayers' %}
+          {% set delta = current | int - old | int %}
+          {% if current | int == 0 %}The last pioneer has signed off.
+          {% elif old | int == 0 and current | int == 1 %}Welcome back, pioneer. Your shift has begun.
+          {% else %}
+            {{ 'One pioneer' if delta | abs == 1 else (delta | abs) ~ ' pioneers' }}
+            {{ 'joined' if delta > 0 else 'left' }} the server.
+            {{ current }} now online.
+          {% endif %}
+        {% elif metric == 'online' %}
+          {{ 'The Satisfactory server is unreachable.' if current == fault
+             else 'The Satisfactory server is back online.' }}
+        {% elif current != fault %}
+          {{ label }}. {{ {'fuse': 'The fuse has been reset.', 'draining': 'Battery drain has stopped.',
+             'overload': 'The overload has cleared.', 'shortage': 'The shortfall has cleared.',
+             'sustained_shortage': 'The sustained shortfall has cleared.',
+             'production_anomaly': 'Production has recovered.',
+             'peak_risk': 'Peak demand is within capacity.',
+             'generator_warning': 'Generator warnings have cleared.',
+             'problem': 'The flow warning has cleared.'}[metric] }}
+        {% elif metric == 'fuse' %}
+          Attention, pioneer. The fuse on {{ label }} has tripped.
+        {% elif metric == 'overload' %}
+          {{ label }} is drawing more power than it can produce.
+        {% elif metric == 'draining' %}
+          {{ label }} is running on battery reserves.
+          {% set device = device_id(reading) %}
+          {% set remaining = expand(device_entities(device) if device else [])
+             | selectattr('attributes.sf_metric', 'defined')
+             | selectattr('attributes.sf_metric', 'eq', 'BatteryTimeEmpty')
+             | map(attribute='state') | first | default(0) | float(0) %}
+          {% if remaining > 0 %}
+            {% set minutes = (remaining / 60) | round(0, 'ceil') | int %}
+            About {{ minutes }} {{ 'minute' if minutes == 1 else 'minutes' }} remaining.
+          {% endif %}
+        {% elif metric == 'shortage' %}
+          Production shortfall. The factory is consuming {{ label }} faster than it can produce it.
+        {% elif metric == 'sustained_shortage' %}
+          Sustained shortfall. {{ label }} has been running short for
+          {{ state_attr(reading, 'shortfall_minutes') | int(0) }} minutes.
+        {% elif metric == 'production_anomaly' %}
+          Production warning. {{ label }} output is down
+          {{ state_attr(reading, 'drop_percent') | float(0) | round | int }} percent.
+        {% elif metric == 'peak_risk' %}
+          Peak demand on {{ label }} exceeds capacity.
+        {% elif metric == 'generator_warning' %}
+          Generator warning. Check fuel and waste levels.
+        {% else %}
+          Flow warning on {{ label }}. Check the fluid network.
+        {% endif %}
+  - choose:
+      - conditions: "{{ speaker.startswith('assist_satellite.') and is_state(speaker, 'idle') }}"
+        sequence:
+          - action: assist_satellite.announce
+            target:
+              entity_id: !input speaker
+            data:
+              message: "{{ message.split() | join(' ') }}"
+              preannounce: false
+      - conditions: >-
+          {{ speaker.startswith('media_player.') and has_value(speaker)
+             and piper and states[piper] is not none and not is_state(piper, 'unavailable') }}
+        sequence:
+          - action: tts.speak
+            target:
+              entity_id: "{{ piper }}"
+            data:
+              media_player_entity_id: !input speaker
+              message: "{{ message.split() | join(' ') }}"
+              cache: false

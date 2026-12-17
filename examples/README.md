@@ -1,10 +1,16 @@
 # Satisfactory dashboard cards
 
-Satisfactory for Home Assistant **v2.4.0** bundles **24 standalone cards** with visual editors. Try the [operations grid](grids/operations.yaml) for FRM or the [native grid](grids/native.yaml) for a server without mods. The [Markdown and Auto-Entities examples](#markdown-and-auto-entities) also work on v2.1.0. All examples work without a control token.
+Satisfactory for Home Assistant **v2.5.0** bundles **24 standalone cards** with visual editors. Try the [operations grid](grids/operations.yaml) for FRM or the [native grid](grids/native.yaml) for a server without mods. The [Markdown and Auto-Entities examples](#markdown-and-auto-entities) also work on v2.1.0. All examples work without a control token.
 
 ## Standalone cards
 
 After installing the integration, restart Home Assistant and reload the browser. Open **Edit dashboard → Add card**, search for **Satisfactory** and select a card. Each has a visual editor. For YAML, choose **Manual** and paste one of the individual files below. To try the ten larger cards together, paste [standalone-dashboard.yaml](standalone-dashboard.yaml) into the raw configuration editor of a **new, empty dashboard**. No additional HACS frontend packages are required.
+
+### Compare readings and respond to alerts
+
+- **Native server** · Paste the [history grid](grids/history.yaml) into a Manual card. Both Trend cards compare the latest two hours with the previous two. The graph covers the latest period. The line below it shows both time-weighted averages and the signed difference. If history is incomplete, check Recorder and allow two full periods to accumulate.
+- **FRM** · Use the [production grid](grids/production-insights.yaml). Replace Iron Plate with a tracked item from your save. The Bottleneck tile ignores short dips. The two tables separate sudden output drops from sustained negative balances. The Storage Depletion tile estimates when the first declining stock will run out. Stock readings refresh while the card is visible.
+- **Automation** · Install the separate [blueprint pack](https://github.com/fuzzylogic7236/hass-satisfactory/tree/main/blueprints). For a native outage, choose **Server reachable** in **Mobile alert** and set a delay of 60 seconds. For production issues, choose the item's **Sustained shortfall** or **Production anomaly** sensor and a delay of 0. The integration already waits for confirmation. Select the entity under the correct server and save.
 
 ### Choose how many cards appear
 
@@ -39,18 +45,18 @@ Paste one of these examples into a **Manual** card or add a native [Grid card](h
 |---|---|---|
 | [Metric](standalone/metric.yaml) | `custom:satisfactory-metric` | Players, game state, tick rate, play time, phase or another preset. FRM adds clock, day, factory counts, `generator_health` (generators with any warning, counted once each) and `factory_efficiency` (mean productivity). **Other Satisfactory entity** uses an actual entity ID selected from the current server and save. |
 | [Circuit](standalone/circuit.yaml) | `custom:satisfactory-circuit` | Select a circuit and a reading such as `load`, `headroom`, `peak_headroom`, `BatteryPercent`, `BatteryDifferential`, `runtime` (battery minutes while draining) or `reserve` (current and peak spare MW). |
-| [Item](standalone/item.yaml) | `custom:satisfactory-item` | Choose a tracked `item` and one of `made`, `used`, `net`, `efficiency` or `coverage`. |
+| [Item](standalone/item.yaml) | `custom:satisfactory-item` | Enable `show_comparison` to show the prior five-poll output average. Choose a tracked `item` and one of `made`, `used`, `net`, `efficiency` or `coverage`. |
 | [Machine](standalone/machine.yaml) | `custom:satisfactory-machine` | Enable per-machine entities, select a machine, then choose status, clock speed, productivity, draw or generator output where available. |
 | [Pipe network](standalone/pipe.yaml) | `custom:satisfactory-pipe` | Select a `network` and a reading such as `fill`, `load`, `flow`, `status`, `supply`, `demand` or `tank`. |
 | [Stock](standalone/stock.yaml) | `custom:satisfactory-stock` | Select a `source` of `stock`, `depot`, `containers` or `buffers` and a `target` item or building. Select the tile for inventory details. |
 | [Production Target](standalone/production-target.yaml) | `custom:satisfactory-production-target` | Set a tracked `item` and a positive `target_rate` per minute. The value and thresholds use percent of the goal. |
-| [Bottleneck](standalone/bottleneck.yaml) | `custom:satisfactory-bottleneck` | Finds the largest deficit among tracked items. Thresholds use the size of the deficit, so a net rate of −13/min triggers a warning set to 10. |
-| [Trend](standalone/trend.yaml) | `custom:satisfactory-trend` | Defaults to native `averageTickRate`. Choose a numeric preset or use `metric: entity` and select a numeric Home Assistant sensor for `entity`. Satisfactory sensors are limited to the selected server and active save. |
+| [Bottleneck](standalone/bottleneck.yaml) | `custom:satisfactory-bottleneck` | Finds the largest deficit among tracked items. Set `sustained_only: true` to require a continuous deficit for the configured duration. Thresholds use the size of the deficit, so a net rate of −13/min triggers a warning set to 10. |
+| [Trend](standalone/trend.yaml) | `custom:satisfactory-trend` | Use `compare_previous: true` for a comparison in sparkline mode. Defaults to native `averageTickRate`. Choose a numeric preset or use `metric: entity` and select a numeric Home Assistant sensor for `entity`. Satisfactory sensors are limited to the selected server and active save. |
 | [Mini Map](standalone/mini-map.yaml) | `custom:satisfactory-mini-map` | Set `center_x` and `center_y` in cm, or choose a `player` to follow. Set `default_zoom` (1–256), `height` (96–800 px) and `layers`. Tap for the interactive map. |
 | [Player](standalone/player.yaml) | `custom:satisfactory-player` | Choose a `player` by name or ID, or leave it blank to prefer an online player. Use `metric: online` or `altitude`. Coordinates are in metres. Tap to locate the player. |
 | [Production Line](standalone/production-line.yaml) | `custom:satisfactory-production-line` | Select a `recipe` and a `product` for `metric: rate`. Co-products are kept separate. Choose `running` or `standby` for machine counts. Tap to see all products. |
 | [Alert Counter](standalone/alert-counter.yaml) | `custom:satisfactory-alert-counter` | Filter by `severity` of `all`, `critical` or `warning`. Tap to review matching problems. Includes native server outages. |
-| [Storage Depletion](standalone/storage-depletion.yaml) | `custom:satisfactory-storage-depletion` | Set `source` to `stock`, `depot` or `buffers`. Pick a `target` or omit it to show the earliest estimated depletion. Thresholds use minutes. An estimate requires falling stock across samples while the game runs. |
+| [Storage Depletion](standalone/storage-depletion.yaml) | `custom:satisfactory-storage-depletion` | Set `source` to `stock`, `depot` or `buffers`. Pick a `target` or omit it to show the earliest estimated depletion. Thresholds use minutes. An estimate requires falling stock across samples while the game runs. Each further decline blends the latest rate with the prior forecast. |
 
 **Ready-made grids.** Use [Native](grids/native.yaml) with no mod, [Factory](grids/factory.yaml) for FRM readings or [Compact](grids/compact.yaml) to combine tiles and summaries. The [Operations grid](grids/operations.yaml) combines all eight new cards and four new modes. Change Iron Plate and Motor to a tracked item and a recipe in your save. To use just the native API, try Trend and Alert Counter alongside the native Metric cards.
 
@@ -93,7 +99,7 @@ tap_action: more-info
 | [Server](standalone/server.yaml) | `custom:satisfactory-server` | `show_health` toggles API status. `show_session` shows native game state, phase, active schematic and save play time. FRM adds world time. `show_recorder` adds the administrator export for all servers. |
 | [Alerts](standalone/alerts.yaml) | `custom:satisfactory-alerts` | `severity` accepts `all` or `critical`. Critical events appear first. |
 | [Power](standalone/power.yaml) | `custom:satisfactory-power` | Select a `circuit` such as `"0"` or omit it for all. `hours` defaults to 2. Use 0 to hide history or up to 48 for a longer chart. `show_switches` displays power switches. |
-| [Production](standalone/production.yaml) | `custom:satisfactory-production` | `filter` accepts `all`, `short`, `gap` or `extra`. Use `sort` with `net`, `made`, `efficiency`, `coverage` or `name`. Set `show_search: false` for a fixed filter. |
+| [Production](standalone/production.yaml) | `custom:satisfactory-production` | `filter` accepts `all`, `short`, `sustained`, `anomaly`, `gap` or `extra`. Use `show_comparison: false` to hide the previous average and output change. Use `sort` with `net`, `made`, `efficiency`, `coverage` or `name`. Set `show_search: false` for a fixed filter. |
 | [Resources](standalone/resources.yaml) | `custom:satisfactory-resources` | Group by recipe depth. Select an item for capacity and a sample recipe. Set `filter`, `sort` and `icons` in the editor. |
 | [Storage](standalone/storage.yaml) | `custom:satisfactory-storage` | Choose `source` from `stock`, `containers`, `depot` or `buffers`. Configure `filter`, `low_threshold` and `icons`. |
 | [Factory](standalone/factory.yaml) | `custom:satisfactory-factory` | Set `category` to `all`, `getFactory`, `getGenerators` or `getExtractor`. Set `show_machines: false` for summary counts only. |
@@ -184,7 +190,7 @@ The three sections group server and machine health, power, and production and fl
 | Card | What it shows | Requires |
 |---|---|---|
 | [Server status](cards/server-status.yaml) | Online status, session, player count and limit, tick rate and tier. FRM adds day, time and pause status. | Native |
-| [Active alerts](cards/active-alerts.yaml) | Unreachable servers and unavailable worlds, tripped fuses, overloads, battery drain, item shortfalls and pipe problems. | Native + Auto-Entities, FRM for factory alerts |
+| [Active alerts](cards/active-alerts.yaml) | Unreachable servers and unavailable worlds, tripped fuses, overloads, battery drain, peak risk, generator warnings, item shortfalls, production anomalies and pipe problems. | Native + Auto-Entities, FRM for factory alerts |
 | [Factory activity](cards/factory-summary.yaml) | Producing versus total buildings, idle, standby and unpowered counts for factories, extractors and generators. | FRM |
 | [Machines to check](cards/machine-issues.yaml) | Up to 12 machines with no power or missing configuration, with the last change. | FRM + Auto-Entities + per-machine entities |
 | [Largest machine loads](cards/power-draw.yaml) | Eight largest individual power consumers in MW. | FRM + Auto-Entities + per-machine entities |

@@ -1,0 +1,34 @@
+type: grid
+columns: 1
+square: false
+cards:
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: custom:satisfactory-bottleneck
+        title: Sustained shortfall
+        sustained_only: true
+      - type: custom:satisfactory-storage-depletion
+        source: stock
+        threshold_direction: below
+        warning: 30
+        critical: 10
+      - type: custom:satisfactory-item
+        item: Iron Plate
+        metric: made
+        show_comparison: true
+      - type: custom:satisfactory-alert-counter
+        severity: warning
+  - type: custom:satisfactory-production
+    title: Production drops
+    filter: anomaly
+    show_comparison: true
+    sort: net
+    limit: 8
+  - type: custom:satisfactory-production
+    title: Persistent deficits
+    filter: sustained
+    show_comparison: false
+    show_search: false
+    limit: 8

@@ -8,6 +8,10 @@ CONF_VERIFY_SSL = "verify_ssl"
 CONF_RECORDING_PROFILE = "recording_profile"
 RECORDING_PROFILES = ("minimal", "balanced", "detailed")
 DEFAULT_RECORDING_PROFILE = "balanced"
+PRODUCTION_LIMITS = {
+    "shortfall_minutes": (5, 120),
+    "output_drop_percent": (30, 100),
+}
 CONF_CARD_PICKER = "card_picker"
 CONF_PICKER_CARDS = "picker_cards"
 CARD_TYPES = (

@@ -10,8 +10,8 @@ filter:
     - domain: binary_sensor
       state: "on"
       attributes:
-        sf_source: "/^(getPower|getProdStats|getPipes)$/"
-        sf_metric: "/^(fuse|overload|draining|shortage|problem)$/"
+        sf_source: "/^(getPower|getProdStats|getPipes|getGenerators)$/"
+        sf_metric: "/^(fuse|overload|draining|shortage|production_anomaly|generator_warning|peak_risk|problem)$/"
       options:
         secondary_info: last-changed
     - domain: binary_sensor

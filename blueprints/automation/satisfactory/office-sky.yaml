@@ -1,0 +1,139 @@
+blueprint:
+  name: Satisfactory · Office sky
+  description: >-
+    Fade an already-lit WLED strip through sunrise, daylight, sunset and night
+    using the FRM game clock. Choose a soft desk light or a saturated backlight.
+  domain: automation
+  homeassistant:
+    min_version: 2025.6.0
+  input:
+    clock:
+      name: Game time
+      description: Select the Satisfactory Game time sensor that shows HH:MM.
+      selector:
+        entity:
+          filter:
+            - integration: satisfactory
+              domain: sensor
+    strip:
+      name: Office light
+      description: Choose an RGB or RGBW strip or segment. Leave the master light alone.
+      selector:
+        entity:
+          filter:
+            - integration: wled
+              domain: light
+              supported_features:
+                - light.LightEntityFeature.EFFECT
+    palette:
+      name: Sky colors
+      default: desk
+      selector:
+        select:
+          options:
+            - label: Desk · warm dawn, soft white daylight, lavender night
+              value: desk
+            - label: Backlight · coral dawn, blue sky, violet night
+              value: vivid
+    day:
+      name: Midday brightness
+      default: 55
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    night:
+      name: Night brightness
+      default: 12
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    only_when:
+      name: Only update while
+      description: >-
+        Optional. Add an office occupancy sensor, a gaming toggle or a numeric
+        condition for Connected players above zero. The last color stays when false.
+      default: []
+      selector:
+        condition: {}
+
+mode: restart
+triggers:
+  - trigger: state
+    entity_id: !input clock
+    to: null
+  - trigger: state
+    entity_id: !input strip
+    to: "on"
+  - trigger: homeassistant
+    event: start
+  - trigger: event
+    event_type: automation_reloaded
+
+conditions: !input only_when
+actions:
+  - variables:
+      clock: !input clock
+      strip: !input strip
+      palette: !input palette
+      day: !input day
+      night: !input night
+      time: "{{ states(clock) }}"
+  - condition: template
+    value_template: >-
+      {{ is_state(strip, 'on') and 'Solid' in (state_attr(strip, 'effect_list') or [])
+         and state_attr(clock, 'sf_metric') == 'clock'
+         and time is match('^([01][0-9]|2[0-3]):[0-5][0-9]$') }}
+  - variables:
+      # Each stop is [minute of day, red, green, blue, daylight fraction].
+      # Interpolate from the clock so pauses and skipped polls need no timer.
+      stops: >-
+        {{ [
+          [0,    72,  32, 180, 0],
+          [300,  72,  32, 180, 0],
+          [360, 255,  79,  60, 0.35],
+          [450, 255, 174,  80, 0.7],
+          [720,  60, 193, 255, 1],
+          [990,  78, 165, 255, 0.8],
+          [1080,255, 101,  21, 0.45],
+          [1140,182,  45, 155, 0.2],
+          [1200, 72,  32, 180, 0],
+          [1440, 72,  32, 180, 0]
+        ] if palette == 'vivid' else [
+          [0,   148, 108, 212, 0],
+          [300, 148, 108, 212, 0],
+          [360, 255, 148,  89, 0.35],
+          [480, 255, 215, 170, 0.75],
+          [720, 255, 245, 228, 1],
+          [990, 255, 221, 181, 0.8],
+          [1080,255, 150,  72, 0.45],
+          [1140,241, 120, 131, 0.2],
+          [1200,148, 108, 212, 0],
+          [1440,148, 108, 212, 0]
+        ] }}
+      minute: "{{ time[:2] | int * 60 + time[3:] | int }}"
+      left: "{{ stops | selectattr('0', 'le', minute) | list | last }}"
+      right: "{{ stops | selectattr('0', 'gt', minute) | first }}"
+      fraction: "{{ (minute - left[0]) / (right[0] - left[0]) }}"
+      rgb: >-
+        {{ [(left[1] + (right[1] - left[1]) * fraction) | round,
+            (left[2] + (right[2] - left[2]) * fraction) | round,
+            (left[3] + (right[3] - left[3]) * fraction) | round] }}
+      level: >-
+        {{ (night + (day - night) * (left[4] + (right[4] - left[4]) * fraction)) | round }}
+  - condition: template
+    value_template: >-
+      {{ state_attr(strip, 'effect') != 'Solid'
+         or (state_attr(strip, 'rgb_color') or []) | list != rgb
+         or ((state_attr(strip, 'brightness') | int(0)) * 100 / 255 - level) | abs > 0.5 }}
+  - action: light.turn_on
+    target:
+      entity_id: !input strip
+    data:
+      effect: Solid
+      rgb_color: "{{ rgb }}"
+      brightness_pct: "{{ level }}"
+      transition: 8

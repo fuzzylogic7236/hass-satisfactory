@@ -116,6 +116,7 @@ export const cards = {
         efficiency: "Efficiency",
         coverage: "Demand coverage",
       }),
+      show_comparison: toggle("Compare output with the previous five polls", false),
       icons: images,
     },
   },
@@ -209,6 +210,8 @@ export const cards = {
       filter: select("Initial filter", {
         all: "All tracked items",
         short: "Shortfalls",
+        sustained: "Sustained shortfalls",
+        anomaly: "Production anomalies",
         gap: "Below maximum demand",
         extra: "Surplus",
       }),
@@ -220,6 +223,7 @@ export const cards = {
         name: "Item name",
       }),
       show_search: toggle("Show search and filters"),
+      show_comparison: toggle("Compare output with the previous five polls"),
       limit,
     },
   },
@@ -330,7 +334,7 @@ Object.assign(cards, {
     description: "The largest current shortfall among tracked items.",
     size: 2,
     unit: { sources: ["getProdStats"] },
-    fields: { icons: images },
+    fields: { sustained_only: toggle("Only sustained shortfalls", false), icons: images },
   },
   trend: {
     title: "Trend",
@@ -351,6 +355,7 @@ Object.assign(cards, {
         entity: "Other numeric sensor",
       }),
       entity: { ...cards.metric.fields.entity, label: "Numeric sensor" },
+      compare_previous: toggle("Compare average with the previous period", false),
     },
   },
   "mini-map": {
@@ -718,7 +723,8 @@ class CardEditor extends HTMLElement {
         continue;
       if (key === "icon_position" && !values.show_icon) continue;
       if (["min", "max"].includes(key) && !["gauge", "progress"].includes(values.display)) continue;
-      if (key === "hours" && unit && values.display !== "sparkline") continue;
+      if (["hours", "compare_previous"].includes(key) && unit && values.display !== "sparkline")
+        continue;
       if (key === "navigation_path" && values.tap_action !== "navigate") continue;
       if (key === "product" && values.metric !== "rate") continue;
       if (["center_x", "center_y"].includes(key) && values.player) continue;
