@@ -2,6 +2,7 @@
   "domain": "satisfactory",
   "name": "Satisfactory",
   "after_dependencies": ["frontend"],
+  "categories": ["media_entertainment.gaming"],
   "codeowners": ["@fuzzylogic7236"],
   "config_flow": true,
   "dependencies": ["http", "websocket_api"],
