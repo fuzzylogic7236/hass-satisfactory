@@ -38,12 +38,12 @@ def test_example_dashboard_contains_every_card_once():
             assert isinstance(rule["state"], str)
 
 
-def test_standalone_dashboard_matches_all_editor_examples():
+def test_standalone_dashboard_matches_overview_examples():
     raw = (EXAMPLES / "standalone-dashboard.yaml").read_text(encoding="utf-8")
     assert raw == dashboard(standalone=True)
     (view,) = yaml.safe_load(raw)["views"]
     cards = [item for section in view["sections"] for item in section["cards"]]
-    assert len(cards) == 9
+    assert len(cards) == 10
     for kind in (
         "server",
         "alerts",
@@ -51,6 +51,7 @@ def test_standalone_dashboard_matches_all_editor_examples():
         "map",
         "production",
         "resources",
+        "storage",
         "factory",
         "fluids",
         "planner",
@@ -61,6 +62,62 @@ def test_standalone_dashboard_matches_all_editor_examples():
         assert cards.count(snippet) == 1
         assert snippet["type"] == f"custom:satisfactory-{kind}"
         assert not snippet.get("show_controls")
+
+
+def test_unit_grid_examples():
+    kinds = {"metric", "item", "circuit", "pipe", "machine", "stock"}
+    additions = {
+        "production-target",
+        "bottleneck",
+        "trend",
+        "mini-map",
+        "player",
+        "production-line",
+        "alert-counter",
+        "storage-depletion",
+    }
+    types = set()
+    new_cards = []
+    for kind in kinds | additions:
+        example = yaml.safe_load(
+            (EXAMPLES / "standalone" / f"{kind}.yaml").read_text(encoding="utf-8")
+        )
+        assert example["type"] == f"custom:satisfactory-{kind}"
+        types.add(example["type"])
+        if kind in additions:
+            new_cards.append(example)
+    present = set()
+    for name in ("native", "factory", "compact", "operations"):
+        example = yaml.safe_load(
+            (EXAMPLES / "grids" / f"{name}.yaml").read_text(encoding="utf-8")
+        )
+        assert example["type"] == "grid" and example["square"] is False
+        assert example["columns"] == 2
+        if name == "operations":
+            assert all(example["cards"].count(card) == 1 for card in new_cards)
+            assert {
+                (card["type"], card.get("metric"))
+                for card in example["cards"]
+                if card not in new_cards
+            } == {
+                ("custom:satisfactory-circuit", "runtime"),
+                ("custom:satisfactory-circuit", "reserve"),
+                ("custom:satisfactory-metric", "generator_health"),
+                ("custom:satisfactory-metric", "factory_efficiency"),
+            }
+        for card in example["cards"]:
+            if name == "native":
+                assert card["type"] == "custom:satisfactory-metric"
+                assert card["metric"] in (
+                    "numConnectedPlayers",
+                    "averageTickRate",
+                    "gamePhase",
+                    "totalGameDuration",
+                )
+            assert "entry" not in card and "entity" not in card
+            assert not card.get("show_controls") and card.get("tap_action") != "toggle"
+            present.add(card["type"])
+    assert types <= present
 
 
 @pytest.mark.asyncio

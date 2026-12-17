@@ -4,8 +4,8 @@ Connect a dedicated server through its native HTTPS API. **Ficsit Remote Monitor
 
 | Setup | What Home Assistant gets |
 |---|---|
-| Native HTTPS | Server reachability, connected players, player limit, session, tech tier and tick rate |
-| Native + FRM, no token | World status and clock, circuits, fuses, storage batteries, production, machines, fluid networks, interactive map and planner |
+| Native HTTPS | Server reachability, players and limit, session, tech tier, tick rate, running and paused states, game phase, active schematic and save play time |
+| Native + FRM, no token | World status and clock, circuits, fuses, storage batteries, production, machine diagnostics, storage, Dimensional Depot, fluid buffers, fluid networks, interactive map and planner |
 | Native + FRM, control token | Power switches and priorities, machine and production line controls, chat notifications and administrator map pings |
 
 The integration domain is `satisfactory`. It uses local polling and connects to one host per configuration entry. Add another entry for another server.
@@ -54,11 +54,13 @@ Each API endpoint refreshes independently. A failed map poll leaves power monito
 
 | Profile | History kept after applying the generated YAML |
 |---|---|
-| **Minimal** | Native server readings, world readiness, loaded save, pause status, power circuits, batteries, power switches and priorities, fuse, overload, battery drain, item shortage and pipe problem alerts |
-| **Balanced** (default) | Minimal plus tracked item production, consumption, net rates and efficiency, factory, extractor and generator summaries, day and days since last death |
-| **Detailed** | Balanced plus individual machine, extractor and generator telemetry, machine and recipe controls, inventory and tank readings, pipe network details, game clock and play time |
+| **Minimal** | Native readings except save play time, world readiness, loaded save, pause status, circuits, batteries, power controls, peak capacity risk and generator, fuse, overload, battery drain, item shortage and pipe alerts |
+| **Balanced** (default) | Minimal plus tracked item production, consumption, net rates, efficiency and demand coverage, factory, extractor and generator summaries, day and days since last death |
+| **Detailed** | Balanced plus individual machine, extractor and generator telemetry, machine and recipe controls, machine inventory and tank readings, pipe network details, game clock and native and FRM play times |
 
 All three profiles leave live readings, controls, automations and polling unchanged. **Detailed** keeps history for the entities you enable. Individual machines still require **Create per-machine sensors and controls**. The legacy map entity is excluded in every profile. Map lists, coordinates, the aggregate production dictionary and dashboard metadata stay available live and are omitted from recorded attributes even before you apply the YAML.
+
+Storage inventories stay out of Recorder in every profile. After upgrading, regenerate your exclusions to include the new native save play time sensor in Minimal and Balanced. The exclusion list uses your current Home Assistant entity IDs.
 
 ### Generate and apply Recorder YAML
 
@@ -82,20 +84,67 @@ Choose individual [standalone cards](#standalone-cards) for your own dashboard o
 
 ### Standalone cards
 
-Starting with **2.2.0**, open an editable dashboard, select **Edit → Add card** and search for **Satisfactory**. Select a card, choose the server and display options in the visual editor, then save. The integration loads the JavaScript automatically. All nine cards work without a separate frontend download, a manual resource entry or Auto-Entities.
+Open an editable dashboard, select **Edit → Add card** and search for **Satisfactory**. Each card has a visual editor. The integration registers the cards automatically. You can mix them with native Home Assistant cards without a separate frontend download, manual resource entry or Auto-Entities.
 
-**Server** and **Alerts** work over native HTTPS alone. The other seven cards show setup guidance until FRM reports a loaded save. Read-only FRM access is enough for all nine cards. On installations with multiple servers, choose a server explicitly to keep a card associated with that entry. Automatic selection prefers a loaded world for FRM cards. When the active save changes the cards switch to the new save's readings.
+**New in v2.3.0** — Build your own dashboard with 14 small cards and 10 larger cards, including Storage. Try the [operations grid](examples/grids/operations.yaml) for production goals, power reserves, live alerts and player locations. If you’re upgrading from v2.2.0 and prefer the previous appearance, choose the custom Satisfactory theme and full layout on your existing cards.
+
+**Server**, **Alerts**, **Alert Counter** and the native readings in **Metric** and **Trend** work with native HTTPS alone. Factory, inventory and map data require FRM with a loaded save. All 24 cards work without a control token. If you run multiple servers, select the intended server in each card's editor.
+
+#### Themes and layout
+
+Cards follow Home Assistant's active light or dark theme by default, including card backgrounds, borders, typography and status colors. Select **Theme → Custom · Satisfactory** for the dark Satisfactory palette and an editable accent color. The map keeps its terrain and in-game marker colors. The Operations dashboard also accepts `theme` and `accent_color` in its strategy YAML.
+
+For the ten larger cards, **Standard** uses a simple heading. **Compact** tightens spacing and removes the default heading. Supply a title if you still want one. **Full** shows the server, title and connection status. Use `theme: custom` and `layout: full` together to keep the previous presentation.
+
+#### Single readings in a Home Assistant grid
+
+Mix the 14 small cards in a [Grid card](https://www.home-assistant.io/dashboards/grid/) or a Sections view. **Metric**, **Circuit**, **Item**, **Machine**, **Pipe network** and **Stock** each show one reading. These eight cards add goals, history, location and diagnostics.
+
+| Card | What it shows |
+|---|---|
+| [Production Target](examples/standalone/production-target.yaml) | Current output as a percentage of your per-minute goal for a tracked item. |
+| [Bottleneck](examples/standalone/bottleneck.yaml) | The tracked item with the largest negative net rate, or **Balanced** when none are short. |
+| [Trend](examples/standalone/trend.yaml) | A numeric Satisfactory or Home Assistant sensor and its Recorder history. Defaults to native tick rate over two hours. |
+| [Mini Map](examples/standalone/mini-map.yaml) | A fixed area or a player to follow, with selectable layers and zoom. Tap to open the interactive map. |
+| [Player](examples/standalone/player.yaml) | Online status, coordinates and altitude. Tap to locate the player on the map. |
+| [Production Line](examples/standalone/production-line.yaml) | Output for a selected product, producing machines or standby count across one recipe. Tap to inspect all products. |
+| [Alert Counter](examples/standalone/alert-counter.yaml) | All active alerts or only warnings or critical alerts. Tap for the matching issues. |
+| [Storage Depletion](examples/standalone/storage-depletion.yaml) | Estimated time to empty for one item or buffer, or the earliest depletion in the selected inventory. |
+
+**Circuit** adds **Battery runtime** (`metric: runtime`, minutes while draining) and **Power reserve** (`metric: reserve`, spare MW with the peak margin below). **Metric** adds **Generator health** (`generator_health`, generators with warnings out of the total) and **Factory efficiency** (`factory_efficiency`, average reported productivity).
+
+Choose **Tile**, **Statistic**, **Gauge**, **Progress bar** or **Sparkline** for single readings. Adjust the orientation, icon placement, label, secondary details, scale and threshold colors. Choose a theme background, a custom color or transparency. The Mini Map has its own map settings and shares the background and tap options.
+
+**History.** Sparklines for numeric entities use Home Assistant history. If history is empty, check Recorder exclusions. Calculated values without a numeric entity and inventory readings use recent samples held in the open card. They reset when the card is reloaded. No additional Recorder configuration is required for live values.
+
+Start with this native-only grid.
+
+```yaml
+type: grid
+columns: 2
+square: false
+cards:
+  - type: custom:satisfactory-metric
+    metric: numConnectedPlayers
+  - type: custom:satisfactory-metric
+    metric: averageTickRate
+```
+
+Try the [operations grid with all eight additions and four modes](examples/grids/operations.yaml), [native server grid](examples/grids/native.yaml), [factory grid](examples/grids/factory.yaml) or [compact and custom example](examples/grids/compact.yaml). The [tile guide](examples/README.md#single-reading-cards) covers selectors, actions and thresholds.
+
+#### Larger cards
 
 | Card | What you can configure |
 |---|---|
-| [Server](examples/standalone/server.yaml) | Players, tick rate and tier with optional in-game time and administrator Recorder export |
-| [Alerts](examples/standalone/alerts.yaml) | Severity and maximum rows. Server outages, overloads and tripped fuses are critical. Other active problems are warnings. |
-| [Power](examples/standalone/power.yaml) | One circuit or all circuits, battery reserves, 0–48 hours of history and optional power switches |
-| [Production](examples/standalone/production.yaml) | Item search, shortfall or surplus filters, sorting and row limit |
+| [Server](examples/standalone/server.yaml) | Players, tick rate, tier, game state, phase, schematic, play time and optional administrator Recorder export |
+| [Alerts](examples/standalone/alerts.yaml) | Severity and maximum rows. Server outages, overloads, tripped fuses and nuclear alarms are critical. Other active problems are warnings. |
+| [Power](examples/standalone/power.yaml) | One circuit or all circuits, current and peak headroom, battery charge and discharge estimates, 0–48 hours of history and optional power switches |
+| [Production](examples/standalone/production.yaml) | Item search, shortfall, surplus or demand coverage filters, sorting and row limit |
 | [Resources](examples/standalone/resources.yaml) | Illustrated grid of raw materials and manufactured items grouped by production steps, with live balances and recipe details |
+| [Storage](examples/standalone/storage.yaml) | Physical stock, containers, Dimensional Depot and fluid buffers with search, fill filters and depletion estimates |
 | [Factory](examples/standalone/factory.yaml) | Building type, summary or individual machines, recipe groups, optional standby controls and row limit |
 | [Fluids](examples/standalone/fluids.yaml) | Fill, load, peak flow and supply estimates with optional problem-only filtering and row limit |
-| [Map](examples/standalone/map.yaml) | Height, zoom, search, layer controls, starting layers and optional controls |
+| [Map](examples/standalone/map.yaml) | Search, marker categories, shared and private markers, height, zoom, layers, animated flow, continuous belts and pipes, and optional pings |
 | [Planner](examples/standalone/planner.yaml) | Starting material, rate, optimization goal, miner tier and surplus reuse |
 
 To embed just the interactive map, add a **Manual** card with this YAML.
@@ -107,12 +156,14 @@ height: 500
 default_zoom: 2
 show_search: true
 show_layer_controls: true
-layers: [players, trains, generators, machines, markers]
+animate_flow_direction: true
+continuous_belt_pipe: true
+layers: [players, trains, generators, machines, markers, belts, pipes]
 ```
 
-To try all nine together, paste the [standalone dashboard YAML](examples/standalone-dashboard.yaml) into the raw configuration editor of a **new, empty dashboard**. For setup and YAML options, see the [standalone examples](examples/README.md#standalone-cards).
+To try the ten larger cards together, paste the [standalone dashboard YAML](examples/standalone-dashboard.yaml) into the raw configuration editor of a **new, empty dashboard**. For setup and YAML options, see the [standalone examples](examples/README.md#standalone-cards).
 
-Game controls start hidden on standalone cards. To expose them, configure an FRM token under **Reconfigure** and enable **Show game controls** in the relevant card editor. **Power** also requires **Show power switches**. Individual machines and recipe groups require per-machine entities under **Configure**. Map pings require an HA administrator. Card display options do not change permissions or polling intervals.
+Game controls start hidden on standalone cards. To expose them, configure an FRM token under **Reconfigure** and enable **Show game controls** in the relevant card editor. **Power** also requires **Show power switches**. Individual machines and recipe groups require per-machine entities under **Configure**. Map pings require an HA administrator. Card display options do not change permissions or polling intervals. Machine and Production Line can show a separate switch or use `tap_action: toggle` on the tile itself. Both ask for confirmation. Production Line can display output without enabling machine entities.
 
 If the cards are missing from the picker after upgrading, restart Home Assistant and reload the browser. Check that `/satisfactory-ui/dashboard.js` and `/satisfactory-ui/cards.js` load. The old `custom:satisfactory-map-card` from 1.x remains a separate legacy resource.
 
@@ -130,9 +181,24 @@ icons: frm
 
 **Make level** measures recipe depth. Level 0 includes extracted resources and ingredients with no machine producer in the catalog. A product is one level above its deepest ingredient. For example, iron ore → iron ingot → iron plate gives levels 0 → 1 → 2. The shallowest known route wins when several recipes exist, including locked alternatives. A production cycle without a known starting point and items with no recipe or raw source appear under **Unclassified**. Levels are independent of HUB milestones.
 
-Each tile shows output, consumption and net change per minute, plus output as a percentage of capacity. Negative balances are red. A dash means the reading is missing or the percentage is undefined. Select an item for its capacity, transport type and a possible recipe with inputs and nominal output per machine. This recipe can differ from the one running in your save.
+Each tile shows output, consumption and net change per minute, plus efficiency and coverage of maximum demand. Negative balances are red. A dash means the reading is missing or the percentage is undefined. Select an item for its capacity, maximum demand, potential shortfall, transport type and a possible recipe with inputs and nominal output per machine. This recipe can differ from the one running in your save.
 
 **Item images** default to the [FRM icon system](https://docs.ficsit.app/ficsitremotemonitoring/latest/icons.html). The browser requests visible images through the authenticated HA backend. Dedicated servers do not generate these files automatically. To use the game images, run FRM on a game client, then copy its generated PNGs into `FactoryGame/Mods/FicsitRemoteMonitoring/Icons/` in the server installation, preserving the file names and capitalization. Alternatively, put the PNGs in `/config/www/satisfactory-icons/` on HA and choose `icons: local`. Files in HA's `www` folder are publicly accessible to anyone who can reach that URL. Built-in illustrations appear when PNGs are missing. Choose `icons: symbols` to skip image requests completely.
+
+### Storage
+
+Open **Storage** in Operations or add **Satisfactory • Storage** from the card picker. Select a tile for more detail. The card uses read-only FRM access and the same image options as Resources.
+
+| View | What it measures |
+|---|---|
+| **Stock** | Quantities summed across [storage containers](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/Read/getStorageInv.html). Select an item to see its containers and coordinates. |
+| **Containers** | Occupied and free slots per building. Partially filled stacks still use a slot. Search by building or contents. |
+| **Dimensional Depot** | Each item's quantity and its [Depot limit](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/Read/getCloudInv.html), kept separate from physical stock. |
+| **Buffers** | [Fluid volume and capacity](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/Read/getFluidBuffer.html) in m³, plus instantaneous inflow, outflow and flow limit in m³/min. |
+
+**Empty in** estimates remaining time from the change between two comparable readings of a declining stock, Depot item or buffer. At a loss of 30 plates per minute, 600 plates would last about 20 minutes. Transfers and manual withdrawals affect this estimate. A changed container set, changed fluid, failed source, paused reading, save change or gap over three factory intervals interrupts the comparison.
+
+The card requests data only while visible. Viewers of the same save share one snapshot per factory interval (60 seconds by default). Each source can fail independently. Missing limits appear as a dash. The integration creates no inventory entities or history for this card.
 
 ### Built-in operations dashboard
 
@@ -144,7 +210,7 @@ strategy:
   title: Factory
 ```
 
-The strategy builds the dashboard automatically. With native monitoring alone it displays a server overview. Once FRM reports a loaded save it also displays **Power**, **Production**, **Resources**, **Machines**, **Fluids**, **Map** and **Planner**. Select the server in the header when multiple entries are present. To embed the same interface in an existing dashboard, add a manual card.
+The strategy builds the dashboard automatically. With native monitoring alone it displays a server overview. Once FRM reports a loaded save it also displays **Power**, **Production**, **Resources**, **Storage**, **Machines**, **Fluids**, **Map** and **Planner**. Select the server in the header when multiple entries are present. To embed the same interface in an existing dashboard, add a manual card.
 
 ```yaml
 type: custom:satisfactory-ops
@@ -154,18 +220,48 @@ The card also accepts an optional `entry` containing the HA config entry ID. Scr
 
 ### Monitoring and alerts
 
-- **Power** shows draw, production, capacity, maximum demand, load, spare MW, fuse state and battery telemetry per grid. The two-hour chart uses Home Assistant history. Click an underlined reading for entity detail. Use the overload, fuse or battery-draining binary sensors as automation triggers.
-- **Production** creates produced, consumed, net, efficiency and shortage entities for tracked items. Net is production minus consumption per minute. Efficiency is actual production divided by maximum production. Zero capacity gives unknown efficiency. The dashboard can filter by shortfall or surplus.
+- **Power** compares capacity with current consumption and maximum demand on each grid. Negative peak headroom sets the `peak_risk` binary sensor even when current draw is safe. The planner compares estimated load with both margins. Battery estimates show time to full while charging and time to empty while discharging.
+- **Production** tracks produced, consumed and net rates, efficiency, demand coverage and current shortages. Coverage divides maximum output by maximum demand. With 150/min capacity and 300/min maximum demand, coverage is 50% and the potential gap is 150/min, even if current output and consumption are equal. The `coverage` sensor includes `max_production`, `max_consumption` and `potential_shortfall` attributes. Missing or zero demand gives unknown coverage. Select **Below maximum demand** in Production or Resources to find gaps.
 - **Item tracking** defaults to items with current or potential production. Set **Always track** to a comma-separated list of item names or class names to include resources you only consume. Explicit inclusions override exclusions. Disable automatic tracking for a short allowlist.
-- **Machines** summarizes factories, extractors and generators. Enable per-machine entities under **Configure** for individual status, recipe, clock, productivity, power, fuel and inventory readings where reported. Large factories can create many entities. Start with this option off.
+- **Machines** reports building counts, power shards and Somersloops. Configured idle machines can show possible input shortages or full outputs based on reported ingredients and inventory. These are clues to investigate. A machine can have both conditions. Enable per-machine entities to search by recipe, grid or symptom, show only machines with diagnostics or find the largest reported consumer on each grid.
+- **Generators** reports low reserves, low supplemental fluid and nuclear alarms. The warning threshold is 10% of a reported fuel stack or supplement tank. On older payloads without a fuel inventory, an empty burn only triggers a fuel warning if a fueled generator cannot start. Select the individual machine status for fuel type, waste amounts and reactor warnings where reported. The summary counts and `generator_warning` binary sensor work with individual entities disabled.
 - **Fluids** groups pipes by game network ID, with a connectivity fallback for older payloads. The busiest observed segment supplies the peak flow reading. Supply and demand are estimates for directly attached machinery. Tank, saturation and shortfall warnings are diagnostic indicators. Pumps, buffers and head lift can affect actual delivery.
 - **Save changes** use the FRM session name as the save identity. Same-name saves share history. Inactive saves go unavailable. Automatic cleanup drops objects observed during the current run after five minutes of confirmed absence in the active save. A failed poll resets the absence timer. Disable cleanup in Configure to keep these entities.
 
 ### Map
 
-Drag to pan, scroll or use the zoom buttons, and select a marker for details. Layer switches cover machines, players, trains, belts, rails, pipes, drones, vehicles, resources, collectibles and more. Filter nodes by purity and availability. Select a location to save a pin. Pins, layer choices and planner presets are stored per HA user, server and save in this browser.
+Drag to pan. Pinch with two fingers to zoom around the point between them, or use the scroll wheel or zoom buttons. Lift one finger to keep panning. Tap or click a marker for details.
 
-The dashboard reads coordinates through authenticated HA WebSocket calls. HA proxies the fixed FRM terrain image. If that image is missing, the map falls back to a coordinate grid. With a control token, HA administrators can ping a location. A point selected on the ground plane uses altitude zero. Clicking a game object uses its reported altitude. Each standalone map opens with its own configured layers and zoom. Changes made with its map toolbar last until the card reloads. Use the editor to change the defaults.
+Layer switches cover machines, players, trains, belts, rails, pipes, drones, vehicles, resources, collectibles and more. Filter nodes by purity and availability. Layer preferences, private pins and planner presets are stored per HA user, server and save in this browser.
+
+#### Map markers
+
+On the standalone Map card or the operations Map tab, select **Browse markers** to enable the **Markers** layer. Search by name, description, source, category or icon. Select a result to center the map and zoom in. **Visible categories** filters both the list and map. **Show all** resets that filter. These filters apply only in this browser.
+
+Choose a point on the map and select **Add marker**, or use **Browse markers → New marker** to start at the map center. Enter a name, notes, category, color, icon and world coordinates in centimetres. X and Y specify the map position. Altitude Z starts at zero on empty terrain or uses the selected object's height. Negative elevations are valid.
+
+| Source | Where it lives | What you can do |
+|---|---|---|
+| In game | [FRM map markers](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/Read/getMapMarkers.html) from the current save | View original color, icon ID and category. **Save a copy** creates an independent annotation. Change the original in Satisfactory. |
+| Home Assistant | HA storage for this server entry and save name | Create, edit or delete shared markers with control access to the loaded save sensor. Other users with read access see changes across devices. No FRM token is needed for these edits. |
+| This browser | Browser storage for this user, server and save | Manage private pins, including pins from earlier versions. **Save a copy** lets you share one without removing the private pin. |
+
+Shared markers are independent of Recorder. Restarting HA or reloading the integration preserves them. Removing the server entry deletes its shared markers. Saves on that server with identical session names share annotations.
+
+**Original artwork.** FRM supplies the marker's icon ID and color. The card draws built-in symbols for known signs and stamps, and a pin for unknown IDs. For exact artwork, put your own PNGs under `/config/www/satisfactory-marker-icons/` using the icon ID shown in details, for example `350.png` for Home. The card also recognizes original filenames for supported symbols, such as `TXUI_MIcon_Home.png`. Numeric filenames take priority. Reload the integration and refresh the browser after changing files. Files under `www` are publicly accessible to anyone who can reach HA. No game artwork is bundled.
+
+**Ping a location.** As an HA administrator, configure the FRM token under **Reconfigure** and enable **Show game controls** on the standalone card. Select a marker or map point, adjust **Z (cm)** if needed, then choose **Ping**. The [temporary in-game ping](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/Write/createPing.html) requires a connected player. Changing the ping altitude leaves the stored marker unchanged. Saving an HA marker does not place a permanent marker in the game.
+
+#### Belt and pipe display
+
+Enable **Belts** or **Pipes** in the Map editor's initial layers, then zoom in on the factory. The two settings below are independent and default to off. They are also available on the operations dashboard's Map tab.
+
+- **Animate flow direction** (`animate_flow_direction`) moves arrows along visible runs. Belt arrows show travel direction even on empty belts. Their speed is illustrative. For flowing pipes, the map estimates direction from producer and consumer ports. A gentle pulse marks flow with unknown direction. Zero or missing flow stays still. Reduced motion or a paused game keeps known directions as static arrows. Animation runs in the browser using the last snapshot, with no extra polling.
+- **Continuous Belt/Pipe** (`continuous_belt_pipe`) hides segment dots and labels while leaving the lines selectable. Select a line to highlight its run and inspect its length, segment count, slowest rated belt capacity or the selected pipe's flow. Search also matches fluid names.
+
+Directly connected [belt segments](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/Read/getBelts.html) share a color. Separate runs cycle through eight colors. Splitters, mergers, machines and lifts divide runs. When connection IDs are absent, the map matches unambiguous endpoints at the same rounded X, Y and Z. [Pipes](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/Read/getPipes.html) stay blue. A junction ends a run even when the fluid network continues. FRM's sampled flow does not reliably identify momentary reversals.
+
+The dashboard reads coordinates through authenticated HA WebSocket calls. HA proxies the fixed FRM terrain image. If that image is missing, the map falls back to a coordinate grid. Each standalone map opens with its own configured layers and zoom. Use the editor to change the defaults.
 
 ### Production planner
 
@@ -200,8 +296,8 @@ python tools/package.py
 python tools/build_examples.py
 ```
 
-Edit examples under `examples/standalone/` or `examples/cards/` and run `python tools/build_examples.py` to refresh both dashboards and `dist/satisfactory-cards.zip`. The integration package stays separate from the examples.
+Edit examples under `examples/standalone/`, `examples/grids/` or `examples/cards/` and run `python tools/build_examples.py` to refresh both dashboards and `dist/satisfactory-cards.zip`. The integration package stays separate from the examples.
 
-The browser smoke test uses Playwright and Chromium with simulated Home Assistant and FRM data. Install Playwright in a development environment and run `node tests/dashboard.cjs`. It exercises the operations dashboard, the nine standalone cards, picker registration, visual editor changes and save transitions. It writes screenshots in `.test-artifacts/` and never connects to a live HA instance.
+The browser smoke test uses Playwright and Chromium with simulated Home Assistant and FRM data. Install Playwright in a development environment and run `node tests/dashboard.cjs`. It exercises the operations dashboard, all 24 standalone cards, theme changes, history, map popups, control confirmations, narrow grids, picker registration, visual editor changes and save transitions. It writes screenshots in `.test-artifacts/` and never connects to a live HA instance.
 
 [HA Marketplace](https://www.home-assistant.io/integrations/marketplace/) · [HACS integration requirements](https://www.hacs.xyz/docs/publish/integration/) · [FRM API](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/json.html)

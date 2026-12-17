@@ -7,6 +7,7 @@ from custom_components.satisfactory.metrics import (
     items,
     machines,
     power_switches,
+    production_lines,
 )
 from custom_components.satisfactory.pipes import networks, pipe_groups
 from custom_components.satisfactory.planner import catalog, minimize, solve
@@ -49,6 +50,154 @@ def test_production_and_tracking():
     assert not items([row], {"auto_track": False})
     assert not items([row], {"exclude": "iron, PLATE"})
     assert items([row], {"track": "plate_c", "exclude": "plate"})
+
+
+def test_peak_demand_is_independent_of_actual_net():
+    row = {
+        "Name": "Iron",
+        "CurrentProd": 120,
+        "CurrentConsumed": 120,
+        "MaxProd": 150,
+        "MaxConsumed": 300,
+    }
+    values = items([row], {})["Iron"][1]
+    assert values["shortage"].value is False and values["net"].value == 0
+    assert values["coverage"].value == 50
+    assert values["coverage"].attrs["potential_shortfall"] == 150
+    for demand in (0, None, "nan"):
+        assert (
+            items([dict(row, MaxConsumed=demand)], {})["Iron"][1]["coverage"].value
+            is None
+        )
+    assert (
+        items([dict(row, MaxConsumed=150.0000001)], {})["Iron"][1]["coverage"].attrs[
+            "potential_shortfall"
+        ]
+        == 0
+    )
+    grid = {
+        "CircuitGroupID": 0,
+        "PowerConsumed": 100,
+        "PowerMaxConsumed": 180,
+        "PowerCapacity": 150,
+    }
+    power = circuits([grid])["0"][1]
+    assert power["peak_headroom"].value == -30 and power["peak_risk"].value
+    assert power["headroom"].value == 50 and power["overload"].value is False
+    assert (
+        circuits([dict(grid, PowerMaxConsumed=None)])["0"][1]["peak_risk"].value is None
+    )
+
+
+def test_idle_diagnosis_is_conservative_and_independent_of_machine_entities():
+    base = {
+        "ID": "constructor_1",
+        "Name": "Constructor",
+        "IsConfigured": True,
+        "IsProducing": False,
+        "ingredients": [{"Name": "Rods", "Amount": "3"}],
+        "PowerShards": 2,
+        "Somersloops": 1,
+        "InputInventory": [{"Name": "Rods", "Amount": 2}],
+        "OutputInventory": [{"Name": "Screws", "Amount": 500, "MaxAmount": 500}],
+    }
+    rows = [base] + [
+        dict(base, ID=i, **change)
+        for i, change in enumerate(
+            [
+                {"IsConfigured": False},
+                {"IsPaused": True},
+                {"PowerInfo": {"CircuitID": -1}},
+                {"IsProducing": True},
+                {"InputInventory": None, "OutputInventory": None},
+            ]
+        )
+    ]
+    data = machines(rows, "getFactory", {}, False)
+    assert list(data) == ["summary"]
+    values = data["summary"][1]
+    assert values["starved"].value == values["blocked"].value == 1
+    assert values["shards"].value == 12 and values["somersloops"].value == 6
+    status = machines([base], "getFactory", {"machines": True}, False)[base["ID"]][1][
+        "status"
+    ]
+    assert status.value == "Idle"
+    assert status.attrs["diagnostics"] == ["Low input · Rods", "Full output · Screws"]
+
+
+def test_generator_warning_sources_and_unknown_reserves():
+    row = {
+        "ID": "Nuclear_0",
+        "FuelResource": "Solid",
+        "FuelAmount": 100,
+        "CurrentPotential": 150,
+        "FuelInventory": [
+            {"Name": "Rod", "Amount": 1, "MaxAmount": 50},
+            {"Name": "Water", "Amount": 30, "MaxAmount": 50},
+        ],
+        "Supplement": {"Name": "Water", "Capacity": 50, "Amount": 3},
+        "NuclearWarning": "Waste Full",
+        "WasteInventory": [{"Name": "Waste", "Amount": 500}],
+    }
+    data = machines([row], "getGenerators", {"machines": True}, False)
+    values = data["summary"][1]
+    assert values["generator_warning"].value
+    assert values["generator_warning"].attrs == {"affected": 1, "total": 1}
+    assert (
+        values["nuclear"].value
+        == values["low_fuel"].value
+        == values["low_supplement"].value
+        == 1
+    )
+    assert data["Nuclear_0"][1]["status"].attrs["waste"] == {"Waste": 500}
+    assert data["Nuclear_0"][1]["speed"].value == 150
+    normal = [
+        {
+            "ID": 0,
+            "FuelResource": "Geothermal",
+            "FuelInventory": [],
+            "FuelAmount": 0,
+            "CanStart": False,
+        },
+        {"ID": 1, "FuelResource": "Solid", "NuclearWarning": "None", "FuelAmount": 0},
+        {"ID": 2, "IsPaused": True, "FuelResource": "Liquid", "FuelInventory": []},
+        {
+            "ID": 3,
+            "FuelResource": "Solid",
+            "FuelInventory": [{"Name": "Coal", "Amount": 2}],
+        },
+    ]
+    assert not machines(normal, "getGenerators", {}, False)["summary"][1][
+        "generator_warning"
+    ].value
+
+
+def test_line_products_are_separate_and_incomplete_totals_are_unknown():
+    products = [
+        {"Name": "Fuel", "CurrentProd": 20, "MaxProd": 40},
+        {"Name": "Resin", "CurrentProd": 10, "MaxProd": 20},
+    ]
+    machine = {"ID": 0, "Recipe": "Fuel", "IsProducing": True, "production": products}
+    rows = [
+        machine,
+        dict(machine, ID=1, IsProducing=False),
+        dict(machine, ID=2, IsConfigured=False),
+    ]
+    (line,) = production_lines(rows)
+    assert (line["name"], line["running"], line["total"]) == ("Fuel", 1, 2)
+    assert [(p["rate"], p["capacity"]) for p in line["products"]] == [
+        (40, 80),
+        (20, 40),
+    ]
+    rows.append(
+        dict(
+            machine, ID=3, IsPaused=True, production=[dict(products[0], CurrentProd=0)]
+        )
+    )
+    (line,) = production_lines(rows)
+    assert line["standby"] == 1 and line["running"] == 1
+    assert line["products"][1]["rate"] is None
+    assert line["products"][0]["rate"] == 40
 
 
 def test_machine_controls_only_with_token():

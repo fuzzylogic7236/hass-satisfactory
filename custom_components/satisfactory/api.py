@@ -167,4 +167,6 @@ class FRMClient:
     async def ping(self, x, y, z):
         if not all(isfinite(v) and abs(v) <= 2_000_000 for v in (x, y, z)):
             raise APIError("Invalid position")
-        await self.write("createPing", {"x": x, "y": y, "z": z})
+        result = await self.write("createPing", {"x": x, "y": y, "z": z})
+        if any(isinstance(row, dict) and row.get("error") for row in result):
+            raise APIError("FRM rejected the ping. Check that a player is connected.")

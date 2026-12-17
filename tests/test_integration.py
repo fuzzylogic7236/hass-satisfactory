@@ -55,13 +55,36 @@ async def test_native_only(tmp_path):
     item = entry(False)
     with (
         patch("custom_components.satisfactory.async_get_clientsession"),
-        patch.object(ServerClient, "state", return_value={"numConnectedPlayers": 4}),
+        patch.object(
+            ServerClient,
+            "state",
+            return_value={
+                "numConnectedPlayers": 4,
+                "gamePhase": "/Script/FactoryGame.FGGamePhase'/Game/GP_Project_Assembly_Phase_2.GP_Project_Assembly_Phase_2'",
+                "activeSchematic": "BlueprintGeneratedClass'/Game/Schematic_6-7.Schematic_6-7_C'",
+                "isGameRunning": True,
+                "isGamePaused": False,
+                "totalGameDuration": 5678,
+            },
+        ),
         patch.object(FRMClient, "rows") as api,
     ):
         assert await async_setup_entry(hass, item)
         hub = item.runtime_data
         assert set(hub.feeds) == {"server"}
         assert _platforms(hub) == ["sensor", "binary_sensor"]
+        prefix = item.entry_id + "_server_"
+        assert MetricBinary(hub, prefix + "isGameRunning").is_on
+        assert MetricBinary(hub, prefix + "isGamePaused").is_on is False
+        assert (
+            MetricSensor(hub, prefix + "gamePhase").native_value
+            == "Project Assembly Phase 2"
+        )
+        assert (
+            MetricSensor(hub, prefix + "activeSchematic").native_value
+            == "Schematic 6-7"
+        )
+        assert MetricSensor(hub, prefix + "totalGameDuration").native_value == 5678
         assert (
             MetricSensor(
                 hub, item.entry_id + "_server_numConnectedPlayers"

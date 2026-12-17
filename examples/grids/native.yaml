@@ -1,0 +1,13 @@
+type: grid
+columns: 2
+square: false
+cards:
+  - type: custom:satisfactory-metric
+    metric: numConnectedPlayers
+  - type: custom:satisfactory-metric
+    metric: averageTickRate
+  - type: custom:satisfactory-metric
+    metric: gamePhase
+  - type: custom:satisfactory-metric
+    metric: totalGameDuration
+    show_details: false

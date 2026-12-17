@@ -1,28 +1,17 @@
-import { el, box, button, note, fmt, css, option, table } from "./ui.js";
+import { el, box, button, note, fmt, css, option, table, svg, moreInfo } from "./ui.js";
 import { factoryMap } from "./map.js";
 import { planner } from "./planner.js";
 import { resources } from "./resources.js";
-import { cards, cardConfig, chooseServer, registerCards, serverLabel } from "./cards.js";
+import { storage } from "./storage.js";
+import { cards, cardConfig, cardEditor, chooseServer, registerCards, serverLabel } from "./cards.js";
+import { renderUnit, remoteUnit } from "./units.js";
+import { dialog, unitTile, tap, openMap } from "./tile.js";
 
 const alive = (s) => s && !["unavailable", "unknown"].includes(s.state);
 const show = (s) => (alive(s) ? (Number.isFinite(Number(s.state)) ? fmt(s.state) : s.state) : "—");
 const stat = (name, value, cls = "") => box("", box("sub", name), box("value " + cls, value));
 const txt = (value, cls) => el("span", { class: cls }, value);
-const link = (s, label = show(s)) =>
-  s
-    ? button(
-        label,
-        (e) =>
-          e.target.dispatchEvent(
-            new CustomEvent("hass-more-info", {
-              detail: { entityId: s.entity_id },
-              bubbles: true,
-              composed: true,
-            }),
-          ),
-        "link",
-      )
-    : "—";
+const link = (s, label = show(s)) => (s ? button(label, (e) => moreInfo(e, s), "link") : "—");
 const active = (s) => s?.state === "on";
 
 // HA hands each mounted card the same snapshot. Index it once, then keep
@@ -40,10 +29,11 @@ const sources = {
   server: [],
   production: ["getProdStats"],
   resources: [],
+  storage: [],
   power: ["getPower", "getSwitches"],
   factory: ["getFactory", "getExtractor", "getGenerators"],
   fluids: ["getPipes"],
-  alerts: ["getPower", "getProdStats", "getPipes"],
+  alerts: ["getPower", "getProdStats", "getPipes", "getFactory", "getGenerators"],
   map: ["getFactory", "getExtractor", "getGenerators", "getSwitches"],
   planner: ["getPower"],
 };
@@ -59,28 +49,40 @@ function group(states) {
   return [...all.values()];
 }
 
+async function toggleSwitch(card, s, button) {
+  const current = card.hass.states[s.entity_id];
+  if (
+    card.preview ||
+    !alive(current) ||
+    current.state !== s.state ||
+    current.attributes.sf_entry !== card.entry ||
+    current.attributes.sf_save !== s.attributes.sf_save ||
+    current.attributes.sf_id !== s.attributes.sf_id ||
+    current.attributes.sf_source !== s.attributes.sf_source
+  )
+    return card.error("State changed. Select the control again.");
+  const run = active(current);
+  const members = current.attributes.members;
+  const description = current.attributes.friendly_name + (members ? " (" + members + " machines)" : "");
+  if (!confirm((run ? "Turn off " : "Turn on ") + description + "?")) return;
+  button.disabled = true;
+  try {
+    await card.hass.callService("switch", run ? "turn_off" : "turn_on", {
+      entity_id: current.entity_id,
+    });
+  } catch (err) {
+    card.error(err);
+  } finally {
+    button.disabled = false;
+  }
+}
 function control(card, s) {
   if (card.kind && (!card.config.show_controls || !alive(s))) return null;
   if (!s?.entity_id.startsWith("switch.")) return s ? show(s) : null;
-  const run = active(s);
   return button(
-    run ? "Turn off" : "Turn on",
-    async (e) => {
-      const b = e.currentTarget;
-      const current = card.hass.states[s.entity_id];
-      if (!alive(current) || current.state !== s.state || current.attributes.sf_entry !== card.entry)
-        return card.error("State changed. Select the control again.");
-      if (!confirm((run ? "Turn off " : "Turn on ") + s.attributes.friendly_name + "?")) return;
-      b.disabled = true;
-      try {
-        await card.hass.callService("switch", run ? "turn_off" : "turn_on", { entity_id: s.entity_id });
-      } catch (err) {
-        card.error(err);
-      } finally {
-        b.disabled = false;
-      }
-    },
-    run ? "good" : "",
+    active(s) ? "Turn off" : "Turn on",
+    (event) => toggleSwitch(card, s, event.currentTarget),
+    active(s) ? "good" : "",
   );
 }
 
@@ -131,29 +133,43 @@ function power(ctx) {
     );
     pane.append(
       table(
-        ["Circuit", "Draw / capacity · MW", "Load", "Spare · MW", "Charge", "Fuse"],
+        [
+          "Circuit",
+          "Draw / capacity · MW",
+          "Load",
+          "Spare · MW",
+          "Peak draw · MW",
+          "Peak spare · MW",
+          "Charge",
+          "Fuse",
+        ],
         grids.map((g) => [
           link(g.PowerConsumed, g.label),
           show(g.PowerConsumed) + " / " + show(g.PowerCapacity),
           meter(g.load),
           link(g.headroom),
+          link(g.PowerMaxConsumed),
+          txt(show(g.peak_headroom), active(g.peak_risk) ? "warn" : ""),
           Number(g.BatteryCapacity?.state) > 0 ? show(g.BatteryPercent) + "%" : "—",
           active(g.fuse) ? txt("Tripped", "bad") : alive(g.fuse) ? txt("OK", "good") : "—",
         ]),
       ),
     );
     const batteries = grids.filter((g) => Number(g.BatteryCapacity?.state) > 0);
-    if (ctx.card.kind && batteries.length)
+    if (batteries.length)
       pane.append(
         el("h2", {}, "Battery reserves"),
         table(
-          ["Circuit", "Charge", "Net MW", "Empty in"],
+          ["Circuit", "Charge", "Net MW", "Empty in", "Full in"],
           batteries.map((g) => [
             g.label,
             link(g.BatteryPercent, show(g.BatteryPercent) + "%"),
             link(g.BatteryDifferential),
             active(g.draining) && alive(g.BatteryTimeEmpty)
               ? Math.ceil(Number(g.BatteryTimeEmpty.state) / 60) + " min"
+              : "—",
+            Number(g.BatteryDifferential?.state) > 0 && Number(g.BatteryTimeFull?.state) > 0
+              ? Math.ceil(Number(g.BatteryTimeFull.state) / 60) + " min"
               : "—",
           ]),
         ),
@@ -230,28 +246,29 @@ async function plot(ctx, graph, states, hours) {
         ? old.series
         : await ctx.card.hass.callApi("GET", path);
     if (series !== old?.series) ctx.card.history = { key, series, time: now };
-    const canvas = el("canvas", { class: "plot", width: 1080, height: 180 });
-    const c = canvas.getContext("2d"),
-      colors = ["#76debf", "#ffae55", "#a7bdd0"];
+    const chart = svg("svg", {
+      class: "plot",
+      viewBox: "0 0 1080 180",
+      preserveAspectRatio: "none",
+      role: "img",
+      "aria-label": "Power history in MW",
+    });
+    const colors = ["var(--live)", "var(--accent)", "var(--sub)"];
     const labels = box("row");
     const max = Math.max(1, ...series.flat().map((s) => Number(s.state) || 0));
-    c.lineWidth = 1;
-    c.strokeStyle = "#34414a";
-    for (let y = 12; y < 180; y += 40) {
-      c.beginPath();
-      c.moveTo(0, y);
-      c.lineTo(1080, y);
-      c.stroke();
-    }
+    for (let y = 12; y < 180; y += 40)
+      chart.append(svg("line", { x1: 0, x2: 1080, y1: y, y2: y, stroke: "var(--line)" }));
     let count = 0;
     for (const [i, s] of states.entries()) {
       const points = series.find((a) => a[0]?.entity_id === s.entity_id) || [];
       let last = null;
-      c.strokeStyle = colors[i];
-      c.lineWidth = 2.5;
-      c.beginPath();
+      const segments = [];
       for (const p of points) {
-        if (!alive(p)) {
+        if (
+          !alive(p) ||
+          !Number.isFinite(Number(p.state)) ||
+          !Number.isFinite(Date.parse(p.last_changed || p.last_updated))
+        ) {
           last = null;
           continue;
         }
@@ -260,19 +277,23 @@ async function plot(ctx, graph, states, hours) {
           (1080 * (Date.parse(p.last_changed || p.last_updated) - start)) / duration,
         );
         const y = 172 - (160 * Number(p.state)) / max;
-        if (last == null) c.moveTo(x, y);
-        else {
-          c.lineTo(x, last);
-          c.lineTo(x, y);
-        }
+        segments.push(last == null ? "M" + x + " " + y : "H" + x + "V" + y);
         last = y;
         count++;
       }
-      if (last != null) c.lineTo(1080, last);
-      c.stroke();
+      if (last != null) segments.push("H1080");
+      chart.append(
+        svg("path", {
+          d: segments.join(" "),
+          fill: "none",
+          stroke: colors[i],
+          "stroke-width": 2,
+          "vector-effect": "non-scaling-stroke",
+        }),
+      );
       labels.append(el("span", { style: { color: colors[i] } }, ["Generation", "Draw", "Capacity"][i]));
     }
-    if (count) graph.replaceChildren(canvas, labels);
+    if (count) graph.replaceChildren(chart, labels);
     else graph.replaceChildren(note("No recorder samples yet."));
   } catch {
     graph.replaceChildren(note("History unavailable. Check the recorder and entity permissions."));
@@ -291,7 +312,11 @@ function materials(ctx) {
           g.source === "getProdStats" &&
           g.label.toLowerCase().includes(query) &&
           (filter === "all" ||
-            (filter === "short" ? Number(g.net?.state) < 0 : Number(g.net?.state) > 0)),
+            (filter === "gap"
+              ? alive(g.coverage) && g.coverage.attributes.potential_shortfall > 0
+              : filter === "short"
+                ? Number(g.net?.state) < 0
+                : Number(g.net?.state) > 0)),
       )
       .sort((a, b) => {
         if (sort === "name") return a.label.localeCompare(b.label);
@@ -302,7 +327,15 @@ function materials(ctx) {
     result.replaceChildren(
       rows.length
         ? table(
-            ["Material", "Made/min", "Used/min", "Net/min", "Efficiency"],
+            [
+              "Material",
+              "Made/min",
+              "Used/min",
+              "Net/min",
+              "Efficiency",
+              "Demand coverage",
+              "Potential gap/min",
+            ],
             rows
               .slice(0, ctx.config.limit)
               .map((g) => [
@@ -311,6 +344,11 @@ function materials(ctx) {
                 link(g.used),
                 txt(show(g.net), Number(g.net?.state) < 0 ? "bad" : "good"),
                 meter(g.efficiency, true),
+                alive(g.coverage) ? link(g.coverage, show(g.coverage) + "%") : "—",
+                txt(
+                  alive(g.coverage) ? fmt(g.coverage.attributes.potential_shortfall, 2) : "—",
+                  g.coverage?.attributes.potential_shortfall > 0 ? "warn" : "",
+                ),
               ]),
           )
         : note("No matching items. Select materials in the integration options."),
@@ -345,6 +383,7 @@ function materials(ctx) {
             },
             option("all", "All tracked", filter === "all"),
             option("short", "Shortfalls", filter === "short"),
+            option("gap", "Below maximum demand", filter === "gap"),
             option("extra", "Surplus", filter === "extra"),
           ),
         ),
@@ -354,7 +393,7 @@ function materials(ctx) {
 
 function summaryTable(rows) {
   return table(
-    ["Type", "Total", "Producing", "Idle", "Standby", "No power"],
+    ["Type", "Total", "Producing", "Idle", "Standby", "No power", "Shards", "Somersloops"],
     rows.map((g) => [
       g.label,
       link(g.count),
@@ -362,10 +401,19 @@ function summaryTable(rows) {
       link(g.idle),
       link(g.standby),
       link(g.unpowered),
+      link(g.shards),
+      link(g.somersloops),
     ]),
   );
 }
 
+const diagnostics = {
+  starved: "Possible input shortage",
+  blocked: "Possible output blockage",
+  low_fuel: "Low fuel reserves",
+  low_supplement: "Low supplement",
+  nuclear: "Nuclear alarms",
+};
 function factory(ctx) {
   const { category = "all", limit, show_machines = true } = ctx.config;
   const all = ctx.groups.filter(
@@ -375,8 +423,20 @@ function factory(ctx) {
   );
   const summary = all.filter((g) => g.id === "summary");
   const pane = box("");
-  if (ctx.card.kind)
-    pane.append(summary.length ? summaryTable(summary) : note("Waiting for building counts."));
+  pane.append(summary.length ? summaryTable(summary) : note("Waiting for building counts."));
+  for (const g of summary) {
+    for (const [metric, label] of Object.entries(diagnostics)) {
+      const s = g[metric];
+      if (Number(s?.state) > 0)
+        pane.append(
+          box(
+            "issue",
+            link(s, label + " · " + show(s)),
+            (s.attributes.examples || []).map((x) => box("sub", x)),
+          ),
+        );
+    }
+  }
   if (!show_machines) return pane;
   const writable = ctx.options.controls;
   const lines = all.filter((g) => g.id.startsWith("group:") && g.run);
@@ -400,11 +460,45 @@ function factory(ctx) {
     return pane;
   }
   const result = box("");
+  const view = el(
+    "select",
+    {
+      "aria-label": "Machine view",
+      onchange: (e) => {
+        ctx.card.machineView = e.target.value;
+        draw(ctx.card.machineQuery);
+      },
+    },
+    option("all", "All machines"),
+    option("issues", "Diagnostics only", ctx.card.machineView === "issues"),
+    option("draw", "Highest draw by grid", ctx.card.machineView === "draw"),
+  );
   const draw = (query = "") => {
-    const rows = all.filter(
+    let rows = all.filter(
       (g) =>
-        g.status && (g.label + " " + (g.status.attributes.recipe || "")).toLowerCase().includes(query),
+        g.status &&
+        [
+          g.label,
+          g.status.attributes.recipe,
+          "Grid " + g.status.attributes.circuit,
+          ...(g.status.attributes.diagnostics || []),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(query),
     );
+    if (view.value === "issues")
+      rows = rows.filter((g) => alive(g.status) && g.status.attributes.diagnostics?.length);
+    if (view.value === "draw") {
+      const byGrid = new Map();
+      for (const g of rows) {
+        const grid = g.status.attributes.circuit;
+        if (!alive(g.status) || grid == null || grid < 0 || !(Number(g.draw?.state) > 0)) continue;
+        const prior = byGrid.get(grid);
+        if (!prior || Number(g.draw.state) > Number(prior.draw.state)) byGrid.set(grid, g);
+      }
+      rows = [...byGrid.values()].sort((a, b) => Number(b.draw.state) - Number(a.draw.state));
+    }
     result.replaceChildren(
       rows.length
         ? table(
@@ -412,6 +506,9 @@ function factory(ctx) {
               "Machine",
               "Recipe",
               "Status",
+              "Diagnostics",
+              "Grid",
+              "Shards / loops",
               "Clock %",
               "Productivity %",
               "Draw · MW",
@@ -424,6 +521,12 @@ function factory(ctx) {
                 link(g.status, g.label),
                 g.status.attributes.recipe || "—",
                 show(g.status),
+                txt(
+                  alive(g.status) ? (g.status.attributes.diagnostics || []).join(", ") || "—" : "—",
+                  "warn",
+                ),
+                g.status.attributes.circuit ?? "—",
+                (g.status.attributes.shards ?? "—") + " / " + (g.status.attributes.somersloops ?? "—"),
                 link(g.speed),
                 link(g.productivity),
                 link(g.draw),
@@ -450,6 +553,7 @@ function factory(ctx) {
         value: ctx.card.machineQuery || "",
         oninput: (e) => draw((ctx.card.machineQuery = e.target.value.toLowerCase())),
       }),
+      view,
     ),
     result,
   );
@@ -531,26 +635,60 @@ function recorderTools(card, profile) {
   );
 }
 
+function nativeStats(s) {
+  const duration = Number(s.totalGameDuration?.state);
+  const phase = show(s.gamePhase);
+  const assembly = phase.startsWith("Project Assembly ");
+  const state =
+    s.isGameRunning?.state === "off"
+      ? "Stopped"
+      : active(s.isGamePaused)
+        ? "Paused"
+        : active(s.isGameRunning)
+          ? "Running"
+          : "—";
+  return [
+    stat("Game", state),
+    stat(
+      assembly ? "Project Assembly" : "Game phase",
+      link(s.gamePhase, phase.replace(/^Project Assembly /, "")),
+    ),
+    alive(s.activeSchematic)
+      ? stat(
+          "Active schematic",
+          link(s.activeSchematic, show(s.activeSchematic).replace(/^Schematic /, "")),
+        )
+      : null,
+    stat(
+      "Save play time",
+      Number.isFinite(duration)
+        ? link(
+            s.totalGameDuration,
+            Math.floor(duration / 3600) + " h " + Math.floor((duration % 3600) / 60) + " min",
+          )
+        : "—",
+    ),
+  ];
+}
+
 function overview(ctx) {
   const s = ctx.groups.find((g) => g.source === "server") || {};
   const session = ctx.groups.find((g) => g.source === "getSessionInfo");
   const summary = ctx.groups.filter((g) => g.id === "summary");
-  const alerts = ctx.states.filter(
-    (s) =>
-      active(s) &&
-      ["overload", "draining", "fuse", "problem", "shortage"].includes(s.attributes.sf_metric),
-  );
+  const alerts = collectIssues(ctx);
+  const alertLink = ({ s, label, reason }) => link(s, label + " · " + reason);
   const pane = box(
     "",
     box(
-      "stats",
+      "stats session-stats",
       stat(
         "Players",
         link(s.numConnectedPlayers, show(s.numConnectedPlayers) + " / " + show(s.playerLimit)),
       ),
       stat("Tick rate", link(s.averageTickRate)),
       stat("Tech tier", show(s.techTier)),
-      ...(session ? [stat("Game time", show(session.clock)), stat("Day", show(session.days))] : []),
+      ...nativeStats(s),
+      session ? stat("Day " + show(session.days), show(session.clock)) : null,
     ),
   );
   if (!session)
@@ -583,7 +721,15 @@ function overview(ctx) {
     pane.append(
       box(
         "layers",
-        alerts.map((s) => link(s, s.attributes.friendly_name)),
+        alerts.slice(0, 10).map(alertLink),
+        alerts.length > 10
+          ? el(
+              "details",
+              {},
+              el("summary", {}, "Show " + (alerts.length - 10) + " more"),
+              box("layers", alerts.slice(10).map(alertLink)),
+            )
+          : null,
       ),
     );
   if (summary.length) pane.append(summaryTable(summary));
@@ -597,13 +743,14 @@ function serverStats(ctx) {
   return box(
     "",
     box(
-      "stats",
+      "stats session-stats",
       stat(
         "Players",
         link(s.numConnectedPlayers, show(s.numConnectedPlayers) + " / " + show(s.playerLimit)),
       ),
       stat("Tick rate", link(s.averageTickRate)),
       stat("Tech tier", link(s.techTier)),
+      ...(ctx.config.show_session ? nativeStats(s) : []),
       ctx.config.show_session && session && ctx.save
         ? stat("Day " + show(session.days), link(session.clock))
         : null,
@@ -615,27 +762,42 @@ function serverStats(ctx) {
   );
 }
 
-function alerts(ctx) {
+function collectIssues(ctx) {
   const issues = [];
   const add = (s, label, reason, critical = false) => {
-    if (critical || ctx.config.severity === "all") issues.push({ s, label, reason, critical });
+    if (critical ? ctx.config.severity !== "warning" : ctx.config.severity !== "critical")
+      issues.push({ s, label, reason, critical });
   };
   for (const g of ctx.groups) {
     if (g.online?.state === "off") add(g.online, "Server offline", "Native API unreachable", true);
     if (g.ready?.state === "off") add(g.ready, "World unavailable", "Check FRM or load a save");
     if (active(g.fuse)) add(g.fuse, g.label, "Fuse tripped", true);
     if (active(g.overload)) add(g.overload, g.label, "Overloaded", true);
+    else if (active(g.peak_risk)) add(g.peak_risk, g.label, "Insufficient capacity at maximum demand");
+    if (g.id === "summary")
+      for (const [metric, label] of Object.entries(diagnostics)) {
+        if (Number(g[metric]?.state) > 0)
+          add(g[metric], g.label, label + " · " + show(g[metric]), metric === "nuclear");
+      }
+    if (alive(g.coverage) && g.coverage.attributes.potential_shortfall > 0 && !active(g.shortage))
+      add(g.coverage, g.label, "Demand coverage · " + show(g.coverage) + "%");
     if (active(g.draining)) add(g.draining, g.label, "Battery draining");
     if (active(g.problem)) add(g.problem, g.label, alive(g.status) ? show(g.status) : "Flow problem");
     if (active(g.shortage))
       add(g.shortage, g.label, "Shortfall" + (alive(g.net) ? " · " + show(g.net) + "/min" : ""));
   }
-  issues.sort((a, b) => Number(b.critical) - Number(a.critical) || a.label.localeCompare(b.label));
+  return issues.sort(
+    (a, b) => Number(b.critical) - Number(a.critical) || a.label.localeCompare(b.label),
+  );
+}
+
+function alerts(ctx, issues = collectIssues(ctx)) {
+  const limit = ctx.config.limit ?? issues.length;
   return box(
     "",
     issues.length
       ? issues
-          .slice(0, ctx.config.limit)
+          .slice(0, limit)
           .map(({ s, label, reason, critical }) =>
             box(
               "between issue",
@@ -645,11 +807,13 @@ function alerts(ctx) {
           )
       : box(
           "good issue",
-          ctx.config.severity === "critical" ? "No critical alerts" : "No active alerts",
+          ctx.config.severity === "critical"
+            ? "No critical alerts"
+            : ctx.config.severity === "warning"
+              ? "No warnings"
+              : "No active alerts",
         ),
-    issues.length > ctx.config.limit
-      ? note("Showing " + ctx.config.limit + " of " + issues.length + " alerts.")
-      : null,
+    issues.length > limit ? note("Showing " + limit + " of " + issues.length + " alerts.") : null,
     !ctx.save ? note("Factory alerts require FRM and a loaded save.") : null,
   );
 }
@@ -657,18 +821,56 @@ function alerts(ctx) {
 const renderers = { server: serverStats, alerts, power, production: materials, factory, fluids };
 
 class Operations extends HTMLElement {
+  static getConfigElement() {
+    return cardEditor("ops");
+  }
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this.page = "Overview";
     this.kind = this.constructor.kind;
     this.main = el("main", { class: this.kind ? "standalone" : "" });
-    this.shadowRoot.append(el("style", {}, css), el("ha-card", {}, this.main));
+    this.surface = el("ha-card", {}, this.main);
+    this.shadowRoot.append(el("style", {}, css), this.surface);
   }
   setConfig(config) {
-    this.config = this.kind ? cardConfig(this.kind, config) : config;
+    this.config = cardConfig(this.kind || "ops", config);
+    const { theme, layout, accent_color } = this.config;
+    this.surface.classList.toggle("custom", theme === "custom");
+    this.surface.classList.toggle("single", !!cards[this.kind]?.unit);
+    this.surface.classList.toggle("colored", this.config.background === "custom");
+    this.surface.classList.toggle("transparent", this.config.background === "transparent");
+    for (const key of ["--surface", "--ink", "--sub", "--line"]) this.surface.style.removeProperty(key);
+    if (this.config.background === "custom") {
+      const color = this.config.background_color;
+      const [r, g, b] = color
+        .slice(1)
+        .match(/../g)
+        .map((hex) => parseInt(hex, 16));
+      const light = r * 299 + g * 587 + b * 114 > 145000;
+      this.surface.style.setProperty("--surface", color);
+      this.surface.style.setProperty("--ink", light ? "#151920" : "#fff");
+      this.surface.style.setProperty("--sub", light ? "#303640" : "#d9e0e7");
+      this.surface.style.setProperty("--line", light ? "#1113" : "#fff3");
+    }
+    this.samples = null;
+    this.main.className = this.kind ? "standalone " + (layout || "") : "";
+    if (theme === "custom") {
+      this.surface.style.setProperty("--sf-accent", accent_color);
+      const [r, g, b] = accent_color
+        .slice(1)
+        .match(/../g)
+        .map((hex) => parseInt(hex, 16));
+      this.surface.style.setProperty(
+        "--sf-contrast",
+        r * 299 + g * 587 + b * 114 > 145000 ? "#111820" : "#fff",
+      );
+    } else {
+      this.surface.style.removeProperty("--sf-accent");
+      this.surface.style.removeProperty("--sf-contrast");
+    }
     this.selectedEntry = null;
-    this.filter = this.query = this.machineQuery = this.circuit = "";
+    this.filter = this.query = this.machineQuery = this.machineView = this.circuit = "";
     this.render(true);
   }
   set hass(value) {
@@ -682,6 +884,8 @@ class Operations extends HTMLElement {
     this.render(true);
   }
   disconnectedCallback() {
+    this.closePopup?.();
+    this.stopSpark?.();
     this.dispose?.();
     this.dispose = null;
     clearTimeout(this.timer);
@@ -699,8 +903,10 @@ class Operations extends HTMLElement {
     const selected = this.config.entry || this.selectedEntry;
     const server = selected
       ? servers.find((s) => s.attributes.sf_entry === selected)
-      : chooseServer(all, servers, definition && !definition.native);
+      : chooseServer(all, servers, this.kind, this.config);
     if (!server) {
+      this.closePopup?.();
+      this.stopSpark?.();
       this.dispose?.();
       this.dispose = null;
       this.key = null;
@@ -718,20 +924,67 @@ class Operations extends HTMLElement {
     const own = all.filter((s) => s.attributes.sf_entry === this.entry);
     const world = own.find((s) => s.attributes.sf_metric === "world");
     const save = world?.attributes.active_save || "";
-    const states = own.filter(({ attributes: a }) => {
+    const states = own.filter(({ attributes: a, entity_id }) => {
       if (a.sf_save && a.sf_save !== save) return false;
+      if (this.kind === "alert-counter")
+        return ["server", "getSessionInfo", ...definition.unit.sources].includes(a.sf_source);
+      if (definition?.unit && !["metric", "trend"].includes(this.kind)) {
+        if (a.sf_source === "getSessionInfo") return a.sf_metric === "world";
+        if (a.sf_source === "server") return a.sf_metric === "online";
+        const unit = definition.unit;
+        if (!unit.sources.includes(a.sf_source)) return false;
+        if (this.kind === "production-line")
+          return a.sf_id.startsWith("group:") && a.sf_metric === "run";
+        const target = this.config[unit.target];
+        return (
+          !target || String(a.sf_id) === target || a.sf_label?.toLowerCase() === target.toLowerCase()
+        );
+      }
       if (!this.kind || a.sf_source === "getSessionInfo") return true;
+      if (
+        ["metric", "trend"].includes(this.kind) &&
+        this.config.metric === "entity" &&
+        this.config.entity === entity_id
+      )
+        return true;
       if (a.sf_source === "server")
-        return this.kind === "server" || ["online", "activeSessionName"].includes(a.sf_metric);
+        return (
+          this.kind === "server" ||
+          this.kind === "metric" ||
+          this.kind === "trend" ||
+          ["online", "activeSessionName", "isGamePaused"].includes(a.sf_metric)
+        );
+      if (["metric", "trend"].includes(this.kind)) return a.sf_id === "summary";
       return sources[this.kind].includes(a.sf_source);
     });
+    // Trend may also follow a local HA sensor, e.g. the game host's CPU load.
+    // Satisfactory entities must always pass the server and active-save filters above.
+    if (this.kind === "trend" && this.config.metric === "entity") {
+      const sensor = this.hass.states[this.config.entity];
+      if (
+        sensor?.entity_id?.startsWith("sensor.") &&
+        !sensor.attributes.sf_entry &&
+        !sensor.attributes.sf_save
+      )
+        states.push(sensor);
+    }
     const session = states.find((s) => s.attributes.sf_metric === "activeSessionName");
     const pages = save
-      ? ["Overview", "Power", "Production", "Resources", "Machines", "Fluids", "Map", "Planner"]
+      ? [
+          "Overview",
+          "Power",
+          "Production",
+          "Resources",
+          "Storage",
+          "Machines",
+          "Fluids",
+          "Map",
+          "Planner",
+        ]
       : ["Overview"];
     if (!pages.includes(this.page)) this.page = "Overview";
     const status = active(server)
-      ? active(own.find((s) => s.attributes.sf_metric === "paused"))
+      ? own.some((s) => ["paused", "isGamePaused"].includes(s.attributes.sf_metric) && active(s))
         ? "Paused"
         : "Online"
       : "Server offline";
@@ -739,6 +992,9 @@ class Operations extends HTMLElement {
       this.entry,
       save,
       this.page,
+      ["storage", "stock", "storage-depletion"].includes(this.kind) || this.page === "Storage"
+        ? status
+        : "",
       active(server),
       !!world?.attributes.controls,
       !!world?.attributes.machines,
@@ -757,6 +1013,7 @@ class Operations extends HTMLElement {
         this.previous = states;
         this.live.states = states;
         this.live.groups = group(states);
+        this.live.update?.();
         return;
       }
       if (this.shadowRoot.activeElement?.matches("input,select")) {
@@ -765,6 +1022,9 @@ class Operations extends HTMLElement {
         return;
       }
     }
+    if (force || key !== this.key) this.closePopup?.();
+    if (key !== this.key) this.samples = null;
+    this.stopSpark?.();
     this.previous = states;
     this.key = key;
     this.dispose?.();
@@ -786,14 +1046,30 @@ class Operations extends HTMLElement {
       ws: (action, fields = {}) =>
         this.hass.callWS({ type: "satisfactory/dashboard", entry, save, action, ...fields }),
       control: (s) => (controls ? control(this, s) : null),
+      toggle: (s, button) => {
+        if (
+          !controls ||
+          this.preview ||
+          !s?.entity_id?.startsWith("switch.") ||
+          !alive(s) ||
+          s.attributes.sf_save !== save ||
+          this.entry !== entry
+        )
+          return this.error("Enable an available machine or line control to use this action.");
+        return toggleSwitch(this, s, button);
+      },
     };
     const title = alive(world) ? world.state : alive(session) ? session.state : serverLabel(server);
     this.status = txt("● " + status, active(server) ? "good" : "bad");
+    const full = !this.kind || this.config.layout === "full";
+    const compact = this.config.layout === "compact";
     const header = box(
       "between",
       box(
         "",
-        box("kicker", this.kind ? title : "Satisfactory  /  " + (this.config.title || "Operations")),
+        full
+          ? box("kicker", this.kind ? title : "Satisfactory  /  " + (this.config.title || "Operations"))
+          : null,
         el("h1", {}, this.kind ? this.config.title || definition.title : title),
       ),
       box(
@@ -811,7 +1087,7 @@ class Operations extends HTMLElement {
               servers.map((s) => option(s.attributes.sf_entry, serverLabel(s), s === server)),
             )
           : null,
-        this.status,
+        full || this.kind === "server" || !active(server) ? this.status : null,
       ),
     );
     const nav = this.kind
@@ -832,7 +1108,13 @@ class Operations extends HTMLElement {
         );
     this.message = el("div", { class: "bad", role: "alert" });
     const content = box(force ? "page enter" : "page");
-    this.main.replaceChildren(header, ...(nav ? [nav] : []), this.message, content);
+    const showHeader = !definition?.unit && (!compact || this.config.title);
+    this.main.replaceChildren(
+      ...(showHeader ? [header] : []),
+      ...(nav ? [nav] : []),
+      this.message,
+      content,
+    );
     const page = this.kind || this.page.toLowerCase();
     if (definition && !definition.native && !save) {
       content.append(
@@ -842,9 +1124,68 @@ class Operations extends HTMLElement {
             : "Enable Ficsit Remote Monitoring in Reconfigure to use this card.",
         ),
       );
-    } else if (["map", "planner", "resources"].includes(page)) {
+    } else if (page === "alert-counter") {
+      const issues = collectIssues(ctx);
+      const critical = issues.filter((i) => i.critical).length;
+      const label = { all: "Active alerts", critical: "Critical alerts", warning: "Warnings" }[
+        ctx.config.severity
+      ];
+      this.alertDetails?.replaceChildren(alerts(ctx, issues));
+      content.append(
+        unitTile(ctx, {
+          label,
+          value: fmt(issues.length),
+          numeric: issues.length,
+          detail:
+            ctx.config.severity === "all"
+              ? critical + " critical · " + (issues.length - critical) + " warnings"
+              : serverLabel(server),
+          tone: critical ? "bad" : issues.length ? "warn" : "good",
+          icon: "alert-circle-outline",
+          onclick: () =>
+            dialog(ctx, label, (body) => {
+              this.alertDetails = body;
+              body.append(alerts(ctx, issues));
+              return () => {
+                this.alertDetails = null;
+              };
+            }),
+        }),
+      );
+    } else if (
+      [
+        "map",
+        "planner",
+        "resources",
+        "storage",
+        "stock",
+        "storage-depletion",
+        "mini-map",
+        "player",
+        "production-line",
+      ].includes(page)
+    ) {
       this.live = ctx;
-      this.dispose = { map: factoryMap, planner, resources }[page](ctx, content);
+      if (page === "mini-map")
+        ctx.onMapTap = (point) =>
+          tap(ctx, {
+            point,
+            layers: ctx.config.layers,
+            onclick: () => openMap(ctx, point, ctx.config.layers),
+          })?.();
+      this.dispose = {
+        map: factoryMap,
+        planner,
+        resources,
+        storage,
+        stock: storage,
+        "storage-depletion": storage,
+        "mini-map": factoryMap,
+        player: remoteUnit,
+        "production-line": remoteUnit,
+      }[page](ctx, content);
+    } else if (definition?.unit) {
+      this.dispose = renderUnit(ctx, content, definition);
     } else if (this.kind) {
       content.append(renderers[this.kind](ctx));
     } else {
@@ -872,7 +1213,15 @@ class Strategy extends HTMLElement {
           title: "Satisfactory",
           path: "operations",
           type: "panel",
-          cards: [{ type: "custom:satisfactory-ops", entry: config?.entry, title: config?.title }],
+          cards: [
+            {
+              type: "custom:satisfactory-ops",
+              entry: config?.entry,
+              title: config?.title,
+              theme: config?.theme,
+              accent_color: config?.accent_color,
+            },
+          ],
         },
       ],
     };

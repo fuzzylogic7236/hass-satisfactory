@@ -28,6 +28,8 @@ def should_record(profile: str, source: str, group: str, metric: str) -> bool:
         return False
     if profile == "detailed":
         return True
+    if source == "server" and metric == "totalGameDuration":
+        return False
     if source == "getPipes":
         return metric == "problem"
     if source == "getSessionInfo":
@@ -36,7 +38,9 @@ def should_record(profile: str, source: str, group: str, metric: str) -> bool:
         if metric in ("days", "since_death"):
             return profile == "balanced"
     if source in FACTORY:
-        return group == "summary" and profile == "balanced"
+        return group == "summary" and (
+            profile == "balanced" or metric == "generator_warning"
+        )
     if source == "getProdStats":
         return metric == "shortage" or profile == "balanced"
     # Server, power, switches and unrecognized telemetry stay untouched.

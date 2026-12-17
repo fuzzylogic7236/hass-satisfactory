@@ -1,6 +1,6 @@
 """Combine the full FRM production snapshot with machine recipe dependencies."""
 
-from .metrics import key, number, objects
+from .metrics import demand_stats, key, number, objects
 from .planner import catalog
 
 # These sources can also appear as products of recycling or converter recipes.
@@ -88,6 +88,7 @@ def resource_grid(recipes, nodes, production):
                 "made": made,
                 "used": used,
                 "capacity": capacity,
+                **demand_stats(row),
                 "net": made - used if made is not None and used is not None else None,
                 "efficiency": 100 * made / capacity
                 if capacity and capacity > 0 and made is not None

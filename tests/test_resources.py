@@ -76,6 +76,7 @@ async def test_grid_includes_idle_and_untracked_items_without_recipes(tmp_path):
                     "CurrentProd": 10,
                     "CurrentConsumed": 15,
                     "MaxProd": 20,
+                    "MaxConsumed": 40,
                 },
                 {
                     "ClassName": "B",
@@ -98,6 +99,8 @@ async def test_grid_includes_idle_and_untracked_items_without_recipes(tmp_path):
     assert not grid["has_recipes"] and grid["has_production"]
     a, b, c, d = grid["items"]
     assert a["level"] is None and a["efficiency"] == 50 and a["net"] == -5
+    assert (a["demand"], a["gap"], a["coverage"]) == (40, 20, 50)
+    assert d["coverage"] is None
     assert b["net"] == -9 and b["efficiency"] is None
     assert c["net"] == 0 and d["net"] is None
     assert {c.args[0] for c in hub.cached.await_args_list} == {

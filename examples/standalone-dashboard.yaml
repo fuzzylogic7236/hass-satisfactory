@@ -32,6 +32,8 @@ views:
             title: Factory map
             height: 500
             default_zoom: 2
+            animate_flow_direction: true
+            continuous_belt_pipe: true
             show_search: true
             show_layer_controls: true
             show_controls: false
@@ -41,6 +43,14 @@ views:
               - generators
               - machines
               - markers
+              - belts
+              - pipes
+          - type: custom:satisfactory-storage
+            title: Storage
+            source: stock
+            filter: all
+            low_threshold: 20
+            icons: frm
           - type: custom:satisfactory-factory
             title: Building activity
             category: all

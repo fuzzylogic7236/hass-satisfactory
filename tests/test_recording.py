@@ -69,12 +69,15 @@ def test_recording_policy(profile):
         ("getSessionInfo", "ready"),
         ("getPower", "PowerConsumed"),
         ("getPower", "fuse"),
+        ("getPower", "peak_risk"),
         ("getSwitches", "state"),
         ("getPipes", "problem"),
         ("getProdStats", "shortage"),
     ]:
         assert should_record(profile, source, "1", metric)
+    assert should_record(profile, "getGenerators", "summary", "generator_warning")
     for source, group, metric in [
+        ("server", "native", "totalGameDuration"),
         ("getSessionInfo", "session", "clock"),
         ("getSessionInfo", "session", "playtime"),
         ("getFactory", "group:Steel:Plate", "run"),
@@ -86,6 +89,8 @@ def test_recording_policy(profile):
     for source, group, metric in [
         ("getSessionInfo", "session", "days"),
         ("getProdStats", "iron", "made"),
+        ("getProdStats", "iron", "coverage"),
+        ("getFactory", "summary", "blocked"),
         ("getFactory", "summary", "count"),
         ("getGenerators", "summary", "productivity"),
     ]:

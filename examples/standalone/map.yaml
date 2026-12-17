@@ -2,6 +2,8 @@ type: custom:satisfactory-map
 title: Factory map
 height: 500
 default_zoom: 2
+animate_flow_direction: true
+continuous_belt_pipe: true
 show_search: true
 show_layer_controls: true
 show_controls: false
@@ -11,3 +13,5 @@ layers:
   - generators
   - machines
   - markers
+  - belts
+  - pipes

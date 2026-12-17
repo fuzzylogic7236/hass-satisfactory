@@ -20,6 +20,8 @@ class MetricBinary(MetricEntity, BinarySensorEntity):
             "problem",
             "fuse",
             "overload",
+            "peak_risk",
+            "generator_warning",
             "draining",
         ):
             self._attr_device_class = BinarySensorDeviceClass.PROBLEM

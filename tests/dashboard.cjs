@@ -60,6 +60,11 @@ async function test() {
         playerLimit: 8,
         averageTickRate: 29.8,
         techTier: 5,
+        isGameRunning: "on",
+        isGamePaused: "off",
+        totalGameDuration: 7500,
+        gamePhase: "Project Assembly Phase 2",
+        activeSchematic: "Schematic 6-7",
       }))
         add(
           "server",
@@ -76,6 +81,61 @@ async function test() {
         fetchWithAuth: async () => ({ ok: false }),
         callWS: async (msg) => {
           window.calls.push(msg);
+          if (msg.action === "storage") {
+            const stock = [
+              "Iron Plate",
+              "Copper Sheet",
+              "Wire",
+              "Rotor",
+              "Steel Pipe",
+              "Concrete",
+              "Computer",
+              "Iron Ore",
+            ].map((name, i) => ({
+              id: "Desc_" + name.replaceAll(" ", "") + "_C",
+              name,
+              amount: [600, 1800, 2250, 48, 380, 6500, 125, 410][i],
+              stack: 200,
+              locations: 1,
+              rate: [-30, 12, 5, -1, 0, 100, 0, 0][i],
+              minutes: i === 0 ? 20 : i === 3 ? 48 : null,
+            }));
+            return {
+              stock,
+              unavailable: [],
+              paused: false,
+              containers: stock.map((item, i) => ({
+                id: "Container_" + i,
+                name: "Storage Container",
+                location: [123, 456, 789],
+                amount: i === 1 ? 24 : 4,
+                capacity: 24,
+                items: [item],
+              })),
+              depot: stock.map((item, i) => ({
+                ...item,
+                amount: 100 * (i + 1),
+                capacity: 1000,
+                minutes: null,
+                rate: 0,
+              })),
+              buffers: [
+                {
+                  id: "Tank_23",
+                  name: "Water",
+                  building: "Fluid buffer",
+                  fluid: "Desc_Water_C",
+                  amount: 150,
+                  capacity: 400,
+                  inflow: 40,
+                  outflow: 50,
+                  flow_limit: 300,
+                  minutes: 15,
+                  rate: -10,
+                },
+              ],
+            };
+          }
           if (msg.action === "resources") {
             const data = [
               ["Iron Ore", 0, 720, 645, 780],
@@ -107,6 +167,9 @@ async function test() {
                 made,
                 used,
                 capacity,
+                demand: name === "Wire" ? 480 : capacity,
+                coverage: name === "Wire" ? 50 : capacity ? 100 : null,
+                gap: name === "Wire" ? 240 : 0,
                 net: made == null ? null : made - used,
                 efficiency: capacity ? (100 * made) / capacity : null,
                 recipe:
@@ -129,6 +192,21 @@ async function test() {
                 yaml: "recorder:\n  exclude:\n    entities:\n      - sensor.renamed_pump\n",
               },
             };
+          if (msg.action === "lines")
+            return [
+              {
+                name: "Motor",
+                id: "Motor",
+                total: 6,
+                running: 4,
+                standby: 1,
+                products: [
+                  { name: "Motor", id: "motor", rate: 20, capacity: 30 },
+                  { name: "Byproduct", id: "extra", rate: 2, capacity: 3 },
+                ],
+              },
+            ];
+          if (msg.action === "markers") return { markers: [], revision: 0, editable: true };
           if (msg.action === "layer") return [{ name: msg.layer, id: "id", p: [3000, 1000, 0] }];
           if (msg.action === "recipes")
             return {
@@ -177,6 +255,11 @@ async function test() {
             PowerConsumed: 1250 + i * 150,
             load: 69 + i * 8,
             headroom: 550 - i * 150,
+            peak_headroom: 120 - i * 100,
+            PowerMaxConsumed: 1680 + i * 100,
+            peak_risk: i === 2 ? "on" : "off",
+            BatteryTimeFull: 900,
+            BatteryDifferential: 12,
             BatteryPercent: 82,
             BatteryCapacity: 100,
             fuse: "off",
@@ -188,6 +271,8 @@ async function test() {
             idle: 4,
             standby: 3,
             unpowered: 0,
+            shards: 12 + i,
+            somersloops: i,
           }))
             add(
               ["getFactory", "getExtractor", "getGenerators"][i],
@@ -205,12 +290,22 @@ async function test() {
           shortage: "on",
         }))
           add("getProdStats", "iron", "Iron plate", k, v);
-        add("getFactory", "id", "Assembler", "status", "Producing", { recipe: "Motor" });
+        add("getFactory", "id", "Assembler", "status", "Producing", { recipe: "Motor", circuit: 0 });
+        add("getFactory", "id", "Assembler", "draw", 35);
+        add("getFactory", "small", "Smelter", "status", "Idle", {
+          circuit: 0,
+          diagnostics: ["Low input · Ore"],
+        });
+        add("getFactory", "small", "Smelter", "draw", 1);
+        add("getGenerators", "summary", "Generators", "low_fuel", 3, {
+          examples: ["Coal · 18 · Low fuel reserve"],
+        });
         add("getPipes", "pipe", "Water line", "status", "Monitoring");
         c.hass = { ...hass, states: { ...states } };
       };
     });
     await page.getByText(/Native server monitoring/).waitFor();
+    await page.getByText("2 h 5 min").waitFor();
     assert.equal(await page.evaluate(() => window.calls.length), 0);
     await page.getByText("Balanced recording profile").waitFor();
     const downloadButton = page.getByRole("button", { name: "Download Recorder YAML" });
@@ -228,9 +323,11 @@ async function test() {
     await page.evaluate(() => window.frm());
     await downloadButton.waitFor();
     const nav = (name) => page.locator("nav button").getByText(name, { exact: true }).click();
-    await page.getByText("Grid 0", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Grid 0", exact: true }).waitFor();
     await page.screenshot({ path: path.join(out, "overview.png") });
     await nav("Power");
+    await page.getByText("-80", { exact: true }).waitFor();
+    assert.equal(await page.getByText("15 min", { exact: true }).count(), 3);
     await page.getByText(/No recorder/).waitFor();
     await nav("Production");
     await page.getByText("Iron plate", { exact: true }).waitFor();
@@ -246,6 +343,10 @@ async function test() {
     await page.getByLabel("Make level").selectOption("2");
     const tiles = page.locator(".tile");
     assert.equal(await tiles.count(), 3);
+    await page.getByLabel("Resource activity").selectOption("gap");
+    assert.equal(await tiles.count(), 1);
+    assert.match(await tiles.first().innerText(), /Wire/);
+    assert.match(await tiles.first().innerText(), /50%/);
     await page.getByLabel("Resource activity").selectOption("short");
     assert.equal(await tiles.count(), 1);
     await tiles.first().click();
@@ -262,12 +363,51 @@ async function test() {
     assert.equal(await tiles.count(), 1);
     await page.getByLabel("Search resources").fill("unlisted");
     assert.match(await tiles.first().innerText(), /—/);
+    assert.equal(
+      await page.evaluate(() => window.calls.filter((m) => m.action === "storage").length),
+      0,
+    );
+    await nav("Storage");
+    await page.getByText("8 of 8 shown", { exact: false }).waitFor();
+    await page.screenshot({ path: path.join(out, "storage.png") });
+    await page.getByLabel("Inventory filter").selectOption("falling");
+    assert.equal(await tiles.count(), 2);
+    await tiles.first().click();
+    await page.getByRole("dialog").getByText("Storage Container · 0").waitFor();
+    await page.getByRole("dialog").getByText("20 min").waitFor();
+    await page.getByRole("dialog").getByText("Close").click();
+    await page.getByRole("button", { name: "Containers", exact: true }).click();
+    await page.getByLabel("Inventory filter").selectOption("full");
+    assert.equal(await tiles.count(), 1);
+    await tiles.first().click();
+    await page.getByRole("dialog").getByText("Copper Sheet").waitFor();
+    await page.getByRole("dialog").getByText("Close").click();
+    await page.getByRole("button", { name: "Dimensional Depot" }).click();
+    await page.setViewportSize({ width: 390, height: 850 });
+    await page.screenshot({ path: path.join(out, "storage-mobile.png") });
+    assert.equal(await page.evaluate(() => document.body.scrollWidth > innerWidth), false);
+    await page.getByLabel("Inventory filter").selectOption("low");
+    assert.equal(await tiles.count(), 2);
+    await page.getByLabel("Search inventory").fill("copper");
+    assert.equal(await tiles.count(), 1);
+    await page.getByRole("button", { name: "Buffers", exact: true }).click();
+    await tiles.first().click();
+    await page.getByRole("dialog").getByText("Inflow · m³/min").waitFor();
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1080, height: 880 });
     await nav("Machines");
+    await page.getByText("Coal · 18 · Low fuel reserve").waitFor();
+    await page.getByLabel("Machine view").selectOption("issues");
+    await page.getByText("Low input · Ore").waitFor();
+    await page.getByLabel("Machine view").selectOption("draw");
+    assert.equal(await page.getByText("Smelter").count(), 0);
     await page.getByText("Motor").waitFor();
     await nav("Fluids");
     await page.getByText("Water line").waitFor();
     await nav("Map");
     await page.getByText(/6 visible/).waitFor();
+    await page.getByLabel("Animate flow direction").check();
+    await page.getByLabel("Continuous Belt/Pipe").check();
     await page.getByText("Nodes", { exact: true }).click();
     await page.getByText(/7 visible/).waitFor();
     await nav("Planner");
@@ -279,9 +419,12 @@ async function test() {
     assert.equal(await page.evaluate(() => document.body.scrollWidth > window.innerWidth), false);
     await page.screenshot({ path: path.join(out, "mobile.png"), fullPage: true });
     await require("./cards.cjs")(page, out);
+    await require("./units.cjs")(page, out);
+    await require("./singles.cjs")(page, out);
+    await require("./markers.cjs")(page, out);
     assert.deepEqual(errors, []);
     console.log(
-      "Dashboard passed: native only, admin Recorder download, all eight tabs, resource filters and details, interactive layers, planner, mobile.",
+      "Dashboard passed: native only, admin Recorder download, all nine tabs, resources, storage, interactive layers, planner, mobile.",
     );
   } catch (err) {
     throw err;

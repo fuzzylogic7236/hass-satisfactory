@@ -1,0 +1,6 @@
+type: custom:satisfactory-storage
+title: Storage
+source: stock
+filter: all
+low_threshold: 20
+icons: frm

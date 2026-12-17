@@ -1,0 +1,52 @@
+type: grid
+columns: 2
+square: false
+cards:
+  - type: custom:satisfactory-production-target
+    item: Iron Plate
+    target_rate: 80
+    display: progress
+    threshold_direction: below
+    warning: 80
+    critical: 50
+    warning_color: "#ffc76b"
+  - type: custom:satisfactory-bottleneck
+    display: tile
+    icon_position: right
+  - type: custom:satisfactory-trend
+    metric: averageTickRate
+    hours: 2
+    display: sparkline
+  - type: custom:satisfactory-player
+    metric: online
+    tap_action: map
+  - type: custom:satisfactory-production-line
+    recipe: Motor
+    metric: rate
+  - type: custom:satisfactory-storage-depletion
+    source: stock
+    threshold_direction: below
+    warning: 30
+    critical: 10
+  - type: custom:satisfactory-circuit
+    metric: runtime
+  - type: custom:satisfactory-circuit
+    metric: reserve
+    display: statistic
+  - type: custom:satisfactory-metric
+    metric: generator_health
+  - type: custom:satisfactory-metric
+    metric: factory_efficiency
+    display: gauge
+    orientation: vertical
+  - type: custom:satisfactory-mini-map
+    center_x: 50302
+    center_y: 0
+    default_zoom: 1
+    height: 160
+    layers:
+      - players
+      - markers
+  - type: custom:satisfactory-alert-counter
+    severity: all
+    display: statistic

@@ -1,0 +1,8 @@
+type: custom:satisfactory-mini-map
+center_x: 50302
+center_y: 0
+default_zoom: 1
+height: 160
+layers:
+  - players
+  - markers

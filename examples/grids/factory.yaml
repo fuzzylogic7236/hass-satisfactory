@@ -1,0 +1,25 @@
+# Select specific grids, machines and networks in the editor to pin them.
+type: grid
+columns: 2
+square: false
+cards:
+  - type: custom:satisfactory-circuit
+    metric: load
+  - type: custom:satisfactory-circuit
+    title: Battery
+    metric: BatteryPercent
+  - type: custom:satisfactory-item
+    item: Iron Plate
+    metric: net
+  - type: custom:satisfactory-stock
+    target: Iron Plate
+    source: depot
+  - type: custom:satisfactory-metric
+    metric: idle
+  - type: custom:satisfactory-pipe
+    metric: fill
+  - type: custom:satisfactory-stock
+    source: buffers
+  # Requires per-machine entities enabled in the integration options.
+  - type: custom:satisfactory-machine
+    metric: status

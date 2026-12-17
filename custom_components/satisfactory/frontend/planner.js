@@ -1,13 +1,7 @@
-import { el, field, option, note, box, button, fmt, table } from "./ui.js";
+import { el, field, option, note, box, button, fmt, table, svg } from "./ui.js";
 
 function diagram(book, plan) {
   const labels = book.names;
-  const svg = (tag, attrs, label) => {
-    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-    if (label) node.textContent = label;
-    return node;
-  };
   const steps = [
     ...plan.inputs.map((r) => ({
       name: labels[r.item],
@@ -79,7 +73,7 @@ function diagram(book, plan) {
         " " +
         (b.y + 31),
       fill: "none",
-      stroke: "#7c98aa",
+      stroke: "var(--sub)",
       "stroke-width": 1.6,
     });
     path.append(svg("title", {}, labels[k]));
@@ -93,17 +87,17 @@ function diagram(book, plan) {
         width: 200,
         height: 62,
         rx: 6,
-        fill: "#22323b",
-        stroke: s.id ? "#586b77" : "#72dbb9",
+        fill: "var(--panel)",
+        stroke: s.id ? "var(--sub)" : "var(--live)",
       }),
       svg(
         "text",
-        { x: 12, y: 23, fill: "#fff", "font-size": 13 },
+        { x: 12, y: 23, fill: "var(--ink)", "font-size": 13 },
         s.name.length > 25 ? s.name.slice(0, 23) + "…" : s.name,
       ),
       svg(
         "text",
-        { x: 12, y: 45, fill: "#b9ccd6", "font-size": 11 },
+        { x: 12, y: 45, fill: "var(--sub)", "font-size": 11 },
         (s.count ? s.count + " × " : "") + s.machine,
       ),
     );
@@ -114,9 +108,12 @@ function diagram(book, plan) {
 
 function renderPlan(ctx, book, plan) {
   const label = (k) => book.names[k] || k;
-  const spare = ctx.groups
-    .filter((g) => g.source === "getPower" && Number.isFinite(Number(g.headroom?.state)))
-    .reduce((max, g) => Math.max(max, Number(g.headroom.state)), -Infinity);
+  const best = (metric) =>
+    ctx.groups
+      .filter((g) => g.source === "getPower" && Number.isFinite(Number(g[metric]?.state)))
+      .reduce((max, g) => Math.max(max, Number(g[metric].state)), -Infinity);
+  const spare = best("headroom"),
+    peak = best("peak_headroom");
   const stat = (s, v) => box("", box("sub", s), box("value", v));
   const list = (name, dict) =>
     Object.keys(dict).length
@@ -152,10 +149,13 @@ function renderPlan(ctx, book, plan) {
       ),
       stat("Estimated load", fmt(plan.mw) + " MW"),
       stat("Most spare on one circuit", Number.isFinite(spare) ? fmt(spare) + " MW" : "—"),
+      stat("Most spare at peak demand", Number.isFinite(peak) ? fmt(peak) + " MW" : "—"),
     ),
     Number.isFinite(spare) && spare < plan.mw
       ? box("warn", "This estimate exceeds the spare capacity of every individual circuit.")
-      : null,
+      : Number.isFinite(peak) && peak < plan.mw
+        ? box("warn", "No reported circuit has enough spare capacity for this plan at maximum demand.")
+        : null,
     el("h2", {}, "Recipe flow"),
     diagram(book, plan),
     table(

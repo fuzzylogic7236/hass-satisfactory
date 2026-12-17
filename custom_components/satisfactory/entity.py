@@ -104,6 +104,8 @@ class MetricEntity(Entity):
             "buildings",
             "location",
             "production_per_minute",
+            "examples",
+            "waste",
             "sf_entry",
             "sf_save",
             "sf_source",

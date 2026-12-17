@@ -1,0 +1,19 @@
+type: grid
+columns: 2
+square: false
+cards:
+  - type: custom:satisfactory-server
+    layout: compact
+    show_session: false
+  - type: custom:satisfactory-alerts
+    layout: compact
+    severity: critical
+    limit: 3
+  - type: custom:satisfactory-metric
+    metric: gamePhase
+    theme: custom
+    accent_color: "#65cdb3"
+  - type: custom:satisfactory-metric
+    metric: techTier
+    theme: custom
+    accent_color: "#65cdb3"

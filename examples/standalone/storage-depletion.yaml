@@ -1,0 +1,5 @@
+type: custom:satisfactory-storage-depletion
+source: stock
+threshold_direction: below
+warning: 30
+critical: 10

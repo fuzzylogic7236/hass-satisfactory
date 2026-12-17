@@ -12,8 +12,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import APIError, NotReady
 from .const import DOMAIN, FACTORY, FAST, INTERVALS, SLOW
 from .entity import remove_stale
+from .map_markers import MarkerBook
 from .metrics import (
-    SERVER,
     Reading,
     circuits,
     ident,
@@ -21,6 +21,7 @@ from .metrics import (
     machines,
     metric_unique_id,
     power_switches,
+    server_readings,
 )
 from .pipes import networks
 from .recording import recording_profile
@@ -93,6 +94,7 @@ class Hub:
         self.feeds = {}
         self.closed = False
         self.writable = bool(frm and frm.token)
+        self.markers = MarkerBook(hass, entry.entry_id) if frm else None
         self.map_interval = self.interval("map_interval")
         self._add_feed("server", "server_interval")
         if frm:
@@ -153,7 +155,7 @@ class Hub:
         feed = self.feeds[source]
         rows = feed.data if feed.last_update_success else None
         if source == "server":
-            props = {k: Reading(n, (rows or {}).get(k)) for k, n in SERVER.items()}
+            props = server_readings(rows or {})
             props["online"] = Reading(
                 "Server reachable",
                 rows is not None,

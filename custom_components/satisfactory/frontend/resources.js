@@ -1,16 +1,16 @@
 import { box, button, el, fmt, note, option } from "./ui.js";
 
-const css = `
+export const gridCss = `
 .resources{--tile:158px}
 .resources .tools{margin:14px 0 8px}
 .resources .tools input{min-width:100px;flex:1 1 160px}
 .resources .tools select{max-width:100%}
-.resources .catalog{overflow:auto;max-height:min(80vh,1050px);scrollbar-width:thin;scrollbar-color:#546b7d transparent}
+.resources .catalog{overflow:auto;max-height:min(80vh,1050px);scrollbar-width:thin;scrollbar-color:var(--sub) transparent}
 .resources .tier{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--tile)),1fr));gap:10px}
-.resources h2{margin:0;padding:14px 0 9px;font-size:15px;color:var(--ink);position:sticky;background:#121a20;top:0;z-index:1}
+.resources h2{margin:0;padding:14px 0 9px;font-size:15px;color:var(--ink);position:sticky;background:var(--surface);top:0;z-index:1}
 .resources h2 small{margin-left:8px;font-weight:400}
-.resources .tile{display:grid;gap:8px;background:#18232b;padding:12px;text-align:left;min-width:0;border-color:#32404b;align-content:start}
-.resources .tile:hover{border-color:#8199aa;background:#1b2a35}
+.resources .tile{display:grid;gap:8px;background:var(--field);padding:12px;text-align:left;min-width:0;border-color:var(--line);align-content:start}
+.resources .tile:hover{border-color:var(--sub);background:var(--hover)}
 .resources .tile.loss{border-bottom:2px solid var(--red)}
 .resources .product{display:flex;align-items:center;gap:8px;min-height:48px;overflow-wrap:anywhere;font-weight:600;line-height:1.25}
 .resources .icon{display:grid;place-items:center;width:44px;height:44px;flex:none}
@@ -19,7 +19,7 @@ const css = `
 .resources .output small{font-size:12px;font-weight:400}
 .resources .pair{display:flex;justify-content:space-between;align-items:baseline;gap:4px;flex-wrap:wrap;font-size:13px}
 .resources .meter{min-width:0;height:4px}
-.resources dialog{background:#162129;color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:20px;width:min(430px,92vw);overflow-wrap:anywhere}
+.resources dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:20px;width:min(430px,92vw);overflow-wrap:anywhere}
 .resources dialog::backdrop{background:#050b11b8}
 .resources dialog .pair{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
 .resources dialog .product{font-size:18px;flex:1}
@@ -133,7 +133,7 @@ function symbol(row) {
 
 // Only request visible icons. Cache the result for this card and save, including
 // misses, so changing a filter never floods a server without generated PNGs.
-function icons(ctx) {
+export function icons(ctx) {
   const source = ctx.config.icons || "frm";
   const cache = new Map(),
     queue = [],
@@ -212,7 +212,7 @@ const levelLabel = (level) =>
 const signed = (n) => (n == null ? "—" : (n > 0 ? "+" : "") + fmt(n, 2));
 const balance = (n) => (n < 0 ? "bad" : n > 0 ? "good" : "sub");
 const active = (row) => row.made > 0 || row.used > 0;
-const pair = (name, value, cls = "") =>
+export const pair = (name, value, cls = "") =>
   box("pair", el("small", {}, name), el("span", { class: cls }, value));
 
 export function resources(ctx, pane) {
@@ -223,11 +223,7 @@ export function resources(ctx, pane) {
     status = note("Reading the resource catalog…");
   const details = el("dialog", { "aria-label": "Resource details" });
   let selected = null,
-    rows = [],
-    stopped = false,
-    pending = false,
-    visible = false,
-    due = 0;
+    rows = [];
   const search = el("input", {
     type: "search",
     "aria-label": "Search resources",
@@ -243,16 +239,29 @@ export function resources(ctx, pane) {
   const level = picker("Make level", { all: "All levels" }, "all");
   const scope = picker(
     "Resource activity",
-    { all: "All items", active: "In use", short: "Shortfalls", extra: "Surplus", idle: "Idle" },
+    {
+      all: "All items",
+      active: "In use",
+      short: "Shortfalls",
+      gap: "Below maximum demand",
+      extra: "Surplus",
+      idle: "Idle",
+    },
     config.filter || "all",
   );
   const sort = picker(
     "Order within each level",
-    { name: "Name", made: "Highest output", net: "Lowest net", efficiency: "Lowest efficiency" },
+    {
+      name: "Name",
+      made: "Highest output",
+      net: "Lowest net",
+      coverage: "Lowest demand coverage",
+      efficiency: "Lowest efficiency",
+    },
     config.sort || "name",
   );
   const tools = box("tools", search, level, scope, sort);
-  pane.append(el("style", {}, css), box("resources", tools, total, status, grid, details));
+  pane.append(el("style", {}, gridCss), box("resources", tools, total, status, grid, details));
   details.addEventListener("close", () => {
     if (!details.open) selected = null;
   });
@@ -270,6 +279,9 @@ export function resources(ctx, pane) {
       pair("Consumed / min", fmt(row.used, 2)),
       pair("Net / min", signed(row.net), balance(row.net)),
       pair("Production capacity / min", fmt(row.capacity, 2)),
+      pair("Maximum demand / min", fmt(row.demand, 2)),
+      pair("Demand coverage", row.coverage == null ? "—" : fmt(row.coverage) + "%"),
+      pair("Potential shortfall / min", fmt(row.gap, 2), row.gap > 0 ? "warn" : ""),
       pair("Efficiency", row.efficiency == null ? "—" : fmt(row.efficiency) + "%"),
       ...(recipe
         ? [
@@ -289,6 +301,7 @@ export function resources(ctx, pane) {
       box("output", fmt(row.made, 2), " ", el("small", {}, "out/min")),
       pair("Used/min", fmt(row.used, 2)),
       pair("Net/min", signed(row.net), balance(row.net)),
+      pair("Coverage", row.coverage == null ? "—" : fmt(row.coverage) + "%", row.gap > 0 ? "warn" : ""),
       pair("Efficiency", row.efficiency == null ? "—" : fmt(row.efficiency) + "%"),
       box("meter", bar),
     );
@@ -305,6 +318,7 @@ export function resources(ctx, pane) {
       all: () => true,
       active,
       short: (r) => r.net < 0,
+      gap: (r) => r.gap > 0,
       extra: (r) => r.net > 0,
       idle: (r) => r.made === 0 && r.used === 0,
     }[scope.value];
@@ -371,12 +385,13 @@ export function resources(ctx, pane) {
       else details.close();
     }
   }
-  async function refresh() {
-    if (stopped || pending || !visible || document.hidden || Date.now() < due) return;
-    pending = true;
-    try {
-      const data = await ctx.ws("resources");
-      if (stopped) return;
+  return watchSnapshot(
+    ctx,
+    pane,
+    "resources",
+    details,
+    images,
+    (data) => {
       rows = data.items;
       const selectedLevel = level.value;
       const depths = [...new Set(rows.map((r) => r.level))].sort(
@@ -393,13 +408,54 @@ export function resources(ctx, pane) {
           : "";
       status.hidden = !status.textContent;
       draw();
-      due = Date.now() + 1000 * (ctx.options.factory_interval || 60);
-    } catch (error) {
-      if (stopped) return;
+    },
+    (error) => {
       status.hidden = false;
       status.textContent = error.message || "Resource data unavailable. Retrying…";
       rows = [];
       draw();
+    },
+  );
+}
+
+// Share simultaneous read-only tile requests within one connection and save.
+const pendingReads = new WeakMap();
+export function readInventory(hass, entry, save, action = "storage") {
+  const connection = hass.connection || hass;
+  if (!pendingReads.has(connection)) pendingReads.set(connection, new Map());
+  const requests = pendingReads.get(connection);
+  const key = JSON.stringify([hass.user?.id, entry, save, action]);
+  const request = action === "players" ? { action: "layer", layer: "Players" } : { action };
+  if (!requests.has(key))
+    requests.set(
+      key,
+      hass
+        .callWS({ type: "satisfactory/dashboard", entry, save, ...request })
+        .finally(() => requests.delete(key)),
+    );
+  return requests.get(key);
+}
+
+// Visible cards share the same refresh cadence and release all icon URLs on teardown.
+export function watchSnapshot(ctx, pane, action, details, images, update, failed) {
+  let stopped = false,
+    pending = false,
+    visible = false,
+    due = 0;
+  async function refresh() {
+    if (stopped || pending || !visible || document.hidden || Date.now() < due) return;
+    pending = true;
+    try {
+      const data = await readInventory(ctx.card.hass, ctx.entry, ctx.save, action);
+      if (stopped) return;
+      update(data);
+      due =
+        Date.now() +
+        1000 *
+          (action === "players" ? ctx.options.map_interval || 5 : ctx.options.factory_interval || 60);
+    } catch (error) {
+      if (stopped) return;
+      failed(error);
       due = Date.now() + 15000;
     } finally {
       pending = false;
@@ -410,14 +466,14 @@ export function resources(ctx, pane) {
     refresh();
   });
   observer.observe(pane);
-  const timer = setInterval(refresh, 3000);
+  const timer = setInterval(refresh, action === "players" ? 1000 : 3000);
   document.addEventListener("visibilitychange", refresh);
   return () => {
     stopped = true;
     observer.disconnect();
     clearInterval(timer);
     document.removeEventListener("visibilitychange", refresh);
-    details.close();
-    images.dispose();
+    details?.close();
+    images?.dispose();
   };
 }

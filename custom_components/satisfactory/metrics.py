@@ -1,5 +1,6 @@
 """Turn FRM snapshots into deterministic measurements, without Home Assistant I/O."""
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from math import isfinite
@@ -86,6 +87,36 @@ SERVER = {
     "techTier": "Tech tier",
     "averageTickRate": "Tick rate",
 }
+
+
+def server_readings(state):
+    """Keep these independent of the optional FRM world and its save ID."""
+    props = {k: Reading(n, state.get(k)) for k, n in SERVER.items()}
+    for metric, label in (
+        ("gamePhase", "Game phase"),
+        ("activeSchematic", "Active schematic"),
+    ):
+        raw = state.get(metric)
+        name = (
+            str(raw).rstrip("'").rsplit("/", 1)[-1].rsplit(".", 1)[-1] if raw else None
+        )
+        if name:
+            name = re.sub(r"^GP_|_C$", "", name).replace("_", " ")[:255]
+        props[metric] = Reading(label, name, attrs={"asset_path": raw})
+    props["totalGameDuration"] = Reading(
+        "Save play time", duration(state.get("totalGameDuration")), "s"
+    )
+    for metric, label in (
+        ("isGameRunning", "Game running"),
+        ("isGamePaused", "Game paused"),
+    ):
+        value = state.get(metric)
+        props[metric] = Reading(
+            label, value if isinstance(value, bool) else None, platform="binary_sensor"
+        )
+    return props
+
+
 POWER = {
     "PowerProduction": ("Power production", "MW"),
     "PowerConsumed": ("Power consumed", "MW"),
@@ -115,7 +146,15 @@ def circuits(rows):
         cap, draw = number(row.get("PowerCapacity")), number(row.get("PowerConsumed"))
         load = draw / cap * 100 if cap and draw is not None else None
         spare = cap - draw if cap is not None and draw is not None else None
+        peak = metrics["PowerMaxConsumed"].value
+        margin = cap - peak if cap is not None and peak is not None else None
         metrics.update(
+            peak_headroom=Reading("Headroom at maximum demand", margin, "MW"),
+            peak_risk=Reading(
+                "Insufficient capacity at maximum demand",
+                margin < -1e-6 if margin is not None else None,
+                platform="binary_sensor",
+            ),
             load=Reading("Load", load, "%"),
             headroom=Reading("Headroom", spare, "MW"),
             overload=Reading(
@@ -134,6 +173,16 @@ def circuits(rows):
         )
         result[str(group)] = (f"Grid {group}", metrics)
     return result
+
+
+def demand_stats(row):
+    """Installed production capacity vs maximum demand, independent of current net."""
+    capacity, demand = number(row.get("MaxProd")), number(row.get("MaxConsumed"))
+    coverage = gap = None
+    if demand is not None and demand > 0 and capacity is not None and capacity >= 0:
+        gap = demand - capacity if demand - capacity > 1e-6 else 0
+        coverage = 100 * capacity / demand
+    return {"demand": demand, "coverage": coverage, "gap": gap}
 
 
 def items(rows, options):
@@ -163,6 +212,7 @@ def items(rows, options):
             continue
         net = made - used if made is not None and used is not None else None
         efficiency = 100 * made / capacity if capacity and made is not None else None
+        forecast = demand_stats(row)
         found[uid] = (
             name,
             {
@@ -170,6 +220,16 @@ def items(rows, options):
                 "used": Reading("Consumed", used, "/min"),
                 "net": Reading("Net", net, "/min"),
                 "efficiency": Reading("Efficiency", efficiency, "%"),
+                "coverage": Reading(
+                    "Demand coverage",
+                    forecast["coverage"],
+                    "%",
+                    attrs={
+                        "max_production": capacity,
+                        "max_consumption": forecast["demand"],
+                        "potential_shortfall": forecast["gap"],
+                    },
+                ),
                 "shortage": Reading(
                     "Shortfall",
                     net < 0 if net is not None else None,
@@ -210,22 +270,148 @@ def power_switches(rows, writable):
     return result
 
 
+def idle_issues(row):
+    """Look for evidence in configured, idle machines. FRM reports stack limits."""
+    if row.get("IsConfigured") is not True or row.get("IsProducing") is not False:
+        return {}
+    issues = {}
+    ingredients = objects(row.get("ingredients"))
+    needed = {
+        key(item): number(item.get("Amount")) for item in ingredients if key(item)
+    }
+    if row.get("InputInventory") == [] and any(v and v > 0 for v in needed.values()):
+        issues["starved"] = "Input inventory empty"
+    for item in objects(row.get("InputInventory")):
+        amount, required = number(item.get("Amount")), needed.get(key(item))
+        if amount is not None and (amount == 0 or (required and amount < required)):
+            issues["starved"] = f"Low input · {item.get('Name') or key(item)}"
+            break
+    for item in objects(row.get("OutputInventory")):
+        limit = number(item.get("MaxAmount"))
+        if limit and limit > 0 and number(item.get("Amount"), -1) >= limit:
+            issues["blocked"] = f"Full output · {item.get('Name') or key(item)}"
+            break
+    return issues
+
+
+def generator_issues(row, status):
+    """Separate the active burn from spare fuel and supplemental water."""
+    issues = {}
+    alarm = str(row.get("NuclearWarning") or "").strip()
+    if alarm.casefold() not in ("", "none", "gnw_none"):
+        issues["nuclear"] = alarm
+    if status in ("Standby", "No power", "Not configured"):
+        return issues
+    supplement = row.get("Supplement") or {}
+    capacity = number(supplement.get("Capacity"))
+    fill = number(supplement.get("PercentFull"))
+    if capacity and capacity > 0:
+        if fill is None and (amount := number(supplement.get("Amount"))) is not None:
+            fill = amount * 100 / capacity
+        if fill is not None and fill <= 10:
+            issues["low_supplement"] = f"Low {supplement.get('Name') or 'supplement'}"
+    form = str(row.get("FuelResource") or "").casefold()
+    if form not in ("solid", "liquid", "gas") and not objects(row.get("AvailableFuel")):
+        return issues
+    if isinstance(row.get("FuelInventory"), list):
+        reserves = [
+            item
+            for item in objects(row["FuelInventory"])
+            if key(item) and key(item) != key(supplement)
+        ]
+        if not reserves:
+            issues["low_fuel"] = "No spare fuel"
+        elif all(
+            number(item.get("MaxAmount"), 0) > 0
+            and number(item.get("Amount"), float("inf"))
+            <= float(item["MaxAmount"]) * 0.1
+            for item in reserves
+        ):
+            issues["low_fuel"] = "Low fuel reserve"
+    elif row.get("CanStart") is False and number(row.get("FuelAmount")) == 0:
+        issues["low_fuel"] = "Out of fuel"
+    return issues
+
+
+def production_lines(rows):
+    """Group the existing factory snapshot by the same recipe keys as line switches."""
+    lines = {}
+    for row in rows:
+        recipe = row.get("Recipe")
+        if not recipe or row.get("IsConfigured") is False or not ident(row):
+            continue
+        line = lines.setdefault(
+            recipe,
+            {
+                "id": recipe,
+                "name": recipe,
+                "total": 0,
+                "running": 0,
+                "standby": 0,
+                "products": {},
+            },
+        )
+        line["total"] += 1
+        if row.get("IsPaused"):
+            line["standby"] += 1
+        elif row.get("IsProducing"):
+            line["running"] += 1
+        for product in objects(row.get("production")):
+            uid = key(product)
+            if not uid:
+                continue
+            item = line["products"].setdefault(
+                uid,
+                {
+                    "id": uid,
+                    "name": product.get("Name") or uid,
+                    "rate": 0,
+                    "capacity": 0,
+                    "members": 0,
+                },
+            )
+            item["members"] += 1
+            for metric, field_name in (
+                ("rate", "CurrentProd"),
+                ("capacity", "MaxProd"),
+            ):
+                amount = number(product.get(field_name))
+                item[metric] = (
+                    item[metric] + amount
+                    if amount is not None and item[metric] is not None
+                    else None
+                )
+    for line in lines.values():
+        line["products"] = sorted(
+            line["products"].values(), key=lambda item: item["name"]
+        )
+        for item in line["products"]:
+            if item.pop("members") != line["total"]:
+                item["rate"] = item["capacity"] = None
+    return sorted(lines.values(), key=lambda line: line["name"])
+
+
 def machines(rows, endpoint, options, writable):
     result, groups = {}, defaultdict(list)
     totals = defaultdict(float)
     counts = defaultdict(int)
+    examples = defaultdict(list)
+    generating = endpoint == "getGenerators"
     productivity = []
     for row in rows:
         uid = ident(row)
         if not uid:
             continue
         info = row.get("PowerInfo") or {}
-        generating = endpoint == "getGenerators"
         name = row.get("Name") or uid
         status = "Idle"
         if row.get("IsPaused"):
             status = "Standby"
-        elif info.get("FuseTriggered") or info.get("CircuitGroupID") == -1:
+        elif info.get("FuseTriggered") or -1 in (
+            info.get("CircuitGroupID"),
+            info.get("CircuitID"),
+            row.get("CircuitID"),
+        ):
             status = "No power"
         elif row.get("IsConfigured") is False:
             status = "Not configured"
@@ -236,6 +422,19 @@ def machines(rows, endpoint, options, writable):
         elif generating and row.get("CanStart"):
             status = "Ready"
         counts[status] += 1
+        issues = {}
+        if generating:
+            issues = generator_issues(row, status)
+            if issues:
+                counts["affected"] += 1
+        elif status == "Idle" and endpoint == "getFactory":
+            issues = idle_issues(row)
+        for diagnostic, reason in issues.items():
+            counts[diagnostic] += 1
+            if len(examples[diagnostic]) < 3:
+                examples[diagnostic].append(f"{name} · {uid.split('_')[-1]} · {reason}")
+        for part in ("PowerShards", "Somersloops"):
+            counts[part] += number(row.get(part), 0)
         for product in objects(row.get("production")):
             if product.get("Name"):
                 totals[product["Name"]] += number(product.get("CurrentProd"), 0)
@@ -256,20 +455,34 @@ def machines(rows, endpoint, options, writable):
                 status,
                 attrs={
                     "recipe": recipe,
-                    "circuit": info.get("CircuitGroupID", row.get("CircuitID")),
+                    "circuit": info.get(
+                        "CircuitGroupID", info.get("CircuitID", row.get("CircuitID"))
+                    ),
                     "shards": row.get("PowerShards"),
                     "somersloops": row.get("Somersloops"),
                     "location": row.get("location"),
                     "fuel": row.get("FuelAmount"),
+                    "diagnostics": list(issues.values()),
                 },
             )
         }
+        if generating:
+            waste = row.get("WasteInventory")
+            props["status"].attrs.update(
+                fuel_type=row.get("FuelResource"),
+                nuclear_warning=row.get("NuclearWarning"),
+                waste={
+                    key(item): number(item.get("Amount"))
+                    for item in objects([waste] if isinstance(waste, dict) else waste)
+                    if key(item)
+                },
+            )
         values = {
             "speed": (
                 "Clock speed",
                 number(row.get("ManuSpeed"))
                 if not generating
-                else 100 * number(row.get("CurrentPotential"), 1),
+                else number(row.get("CurrentPotential")),
                 "%",
             ),
             "productivity": ("Productivity", speed, "%"),
@@ -340,6 +553,8 @@ def machines(rows, endpoint, options, writable):
             "standby": Reading("Standby", counts["Standby"]),
             "idle": Reading("Idle", counts["Idle"]),
             "unpowered": Reading("No power", counts["No power"]),
+            "shards": Reading("Power shards", counts["PowerShards"]),
+            "somersloops": Reading("Somersloops", counts["Somersloops"]),
             "productivity": Reading(
                 "Average productivity",
                 sum(productivity) / len(productivity) if productivity else None,
@@ -347,4 +562,28 @@ def machines(rows, endpoint, options, writable):
             ),
         },
     )
+    summary = result["summary"][1]
+    if generating:
+        diagnostics = {
+            "low_fuel": "Low fuel reserves",
+            "low_supplement": "Low supplement",
+            "nuclear": "Nuclear alarms",
+        }
+        summary["generator_warning"] = Reading(
+            "Generator warning",
+            any(counts[k] for k in diagnostics),
+            platform="binary_sensor",
+            attrs={"affected": counts["affected"], "total": len(rows)},
+        )
+    elif endpoint == "getFactory":
+        diagnostics = {
+            "starved": "Possible input shortage",
+            "blocked": "Possible output blockage",
+        }
+    else:
+        diagnostics = {}
+    for metric, label in diagnostics.items():
+        summary[metric] = Reading(
+            label, counts[metric], attrs={"examples": examples[metric]}
+        )
     return result

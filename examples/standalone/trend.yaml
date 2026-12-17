@@ -1,0 +1,4 @@
+type: custom:satisfactory-trend
+metric: averageTickRate
+hours: 2
+display: sparkline

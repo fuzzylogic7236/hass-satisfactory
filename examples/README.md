@@ -1,24 +1,82 @@
 # Satisfactory dashboard cards
 
-The **standalone cards** are bundled with Satisfactory for Home Assistant 2.2.0. The [Markdown and Auto-Entities examples](#markdown-and-auto-entities) also work on 2.1.0. Both sets discover entities automatically and work without a control token.
+Satisfactory for Home Assistant **v2.3.0** bundles **24 standalone cards** with visual editors. Try the [operations grid](grids/operations.yaml) for FRM or the [native grid](grids/native.yaml) for a server without mods. The [Markdown and Auto-Entities examples](#markdown-and-auto-entities) also work on v2.1.0. All examples work without a control token.
 
 ## Standalone cards
 
-After installing the integration, restart Home Assistant and reload the browser. Open **Edit dashboard → Add card**, search for **Satisfactory** and select a card. Each has a visual editor. For YAML, choose **Manual** and paste one of the individual files below. To try all nine, paste [standalone-dashboard.yaml](standalone-dashboard.yaml) into the raw configuration editor of a **new, empty dashboard**. No additional HACS frontend packages are required.
+After installing the integration, restart Home Assistant and reload the browser. Open **Edit dashboard → Add card**, search for **Satisfactory** and select a card. Each has a visual editor. For YAML, choose **Manual** and paste one of the individual files below. To try the ten larger cards together, paste [standalone-dashboard.yaml](standalone-dashboard.yaml) into the raw configuration editor of a **new, empty dashboard**. No additional HACS frontend packages are required.
+
+### Single-reading cards
+
+Paste one of these examples into a **Manual** card or add a native [Grid card](https://www.home-assistant.io/dashboards/grid/) and select **Satisfactory** cards as its children. Use `square: false` to let each row fit its content. In a Sections view, each small card initially takes half a section and can be resized.
+
+| Example | Card type | Choose in the editor |
+|---|---|---|
+| [Metric](standalone/metric.yaml) | `custom:satisfactory-metric` | Players, game state, tick rate, play time, phase or another preset. FRM adds clock, day, factory counts, `generator_health` (generators with any warning, counted once each) and `factory_efficiency` (mean productivity). **Other Satisfactory entity** uses an actual entity ID selected from the current server and save. |
+| [Circuit](standalone/circuit.yaml) | `custom:satisfactory-circuit` | Select a circuit and a reading such as `load`, `headroom`, `peak_headroom`, `BatteryPercent`, `BatteryDifferential`, `runtime` (battery minutes while draining) or `reserve` (current and peak spare MW). |
+| [Item](standalone/item.yaml) | `custom:satisfactory-item` | Choose a tracked `item` and one of `made`, `used`, `net`, `efficiency` or `coverage`. |
+| [Machine](standalone/machine.yaml) | `custom:satisfactory-machine` | Enable per-machine entities, select a machine, then choose status, clock speed, productivity, draw or generator output where available. |
+| [Pipe network](standalone/pipe.yaml) | `custom:satisfactory-pipe` | Select a `network` and a reading such as `fill`, `load`, `flow`, `status`, `supply`, `demand` or `tank`. |
+| [Stock](standalone/stock.yaml) | `custom:satisfactory-stock` | Select a `source` of `stock`, `depot`, `containers` or `buffers` and a `target` item or building. Select the tile for inventory details. |
+| [Production Target](standalone/production-target.yaml) | `custom:satisfactory-production-target` | Set a tracked `item` and a positive `target_rate` per minute. The value and thresholds use percent of the goal. |
+| [Bottleneck](standalone/bottleneck.yaml) | `custom:satisfactory-bottleneck` | Finds the largest deficit among tracked items. Thresholds use the size of the deficit, so a net rate of −13/min triggers a warning set to 10. |
+| [Trend](standalone/trend.yaml) | `custom:satisfactory-trend` | Defaults to native `averageTickRate`. Choose a numeric preset or use `metric: entity` and select a numeric Home Assistant sensor for `entity`. Satisfactory sensors are limited to the selected server and active save. |
+| [Mini Map](standalone/mini-map.yaml) | `custom:satisfactory-mini-map` | Set `center_x` and `center_y` in cm, or choose a `player` to follow. Set `default_zoom` (1–256), `height` (96–800 px) and `layers`. Tap for the interactive map. |
+| [Player](standalone/player.yaml) | `custom:satisfactory-player` | Choose a `player` by name or ID, or leave it blank to prefer an online player. Use `metric: online` or `altitude`. Coordinates are in metres. Tap to locate the player. |
+| [Production Line](standalone/production-line.yaml) | `custom:satisfactory-production-line` | Select a `recipe` and a `product` for `metric: rate`. Co-products are kept separate. Choose `running` or `standby` for machine counts. Tap to see all products. |
+| [Alert Counter](standalone/alert-counter.yaml) | `custom:satisfactory-alert-counter` | Filter by `severity` of `all`, `critical` or `warning`. Tap to review matching problems. Includes native server outages. |
+| [Storage Depletion](standalone/storage-depletion.yaml) | `custom:satisfactory-storage-depletion` | Set `source` to `stock`, `depot` or `buffers`. Pick a `target` or omit it to show the earliest estimated depletion. Thresholds use minutes. An estimate requires falling stock across samples while the game runs. |
+
+**Ready-made grids.** Use [Native](grids/native.yaml) with no mod, [Factory](grids/factory.yaml) for FRM readings or [Compact](grids/compact.yaml) to combine tiles and summaries. The [Operations grid](grids/operations.yaml) combines all eight new cards and four new modes. Change Iron Plate and Motor to a tracked item and a recipe in your save. To use just the native API, try Trend and Alert Counter alongside the native Metric cards.
+
+**Target selection.** Leave the selection on automatic for a preview, then choose the exact circuit, machine, player or item. A missing pinned target shows an unavailable message. Use the editor to select by ID when names are duplicated.
+
+### Display and actions
+
+Cards default to `theme: inherit`. Choose `theme: custom` for the Satisfactory palette and optionally set `accent_color: "#65cdb3"`. Set `background` independently to `inherit`, `transparent` or `custom` with a quoted six-digit `background_color`. The larger cards have a `layout` of `standard` (simple heading), `compact` (heading only with a title) or `full` (server and status header).
+
+| Single-reading option | How to use it |
+|---|---|
+| `display` | Choose `tile`, `statistic`, `gauge`, `progress` or `sparkline`. Charts need a numeric value. |
+| `orientation` and `icon_position` | Choose `horizontal` or `vertical`. Place the icon on the `left`, `right`, `top` or set it to `hidden`. |
+| `show_icon`, `show_name`, `show_details` | Set any to `false` for a smaller tile. Mini Map has its own layout and uses `show_details` for map status. |
+| `min` and `max` | Override the automatic gauge or progress scale. Without overrides, a known capacity or percentage takes priority, then the scale falls back to 0–100. |
+| `threshold_direction` | Use `above` (default) or `below` for inclusive `warning` and `critical` limits. Critical takes priority. Override colors with `warning_color` and `critical_color`. |
+| `hours` | Sparklines default to 2 hours and allow 1–48. Entity history depends on Recorder. Readings without a numeric entity keep up to 360 samples locally while the card is open. |
+| `tap_action` | Keep `default` for details, choose `none`, open the FRM `map`, or use `navigate` with a local `navigation_path` such as `/lovelace/factory`. Entity cards also offer `more-info`. |
+
+For example, this native tick rate gauge warns at 25 TPS and turns red at 15 TPS.
+
+```yaml
+type: custom:satisfactory-trend
+metric: averageTickRate
+display: gauge
+min: 0
+max: 30
+threshold_direction: below
+warning: 25
+critical: 15
+critical_color: "#e25353"
+show_details: false
+tap_action: more-info
+```
+
+### Larger cards
 
 | YAML | Card type | Useful settings |
 |---|---|---|
-| [Server](standalone/server.yaml) | `custom:satisfactory-server` | `show_session` adds world time with FRM. `show_recorder` adds the administrator export for all servers. |
+| [Server](standalone/server.yaml) | `custom:satisfactory-server` | `show_session` shows native game state, phase, active schematic and save play time. FRM adds world time. `show_recorder` adds the administrator export for all servers. |
 | [Alerts](standalone/alerts.yaml) | `custom:satisfactory-alerts` | `severity` accepts `all` or `critical`. Critical events appear first. |
 | [Power](standalone/power.yaml) | `custom:satisfactory-power` | Select a `circuit` such as `"0"` or omit it for all. `hours` defaults to 2. Use 0 to hide history or up to 48 for a longer chart. `show_switches` displays power switches. |
-| [Production](standalone/production.yaml) | `custom:satisfactory-production` | `filter` accepts `all`, `short` or `extra`. Use `sort` with `net`, `made`, `efficiency` or `name`. Set `show_search: false` for a fixed filter. |
+| [Production](standalone/production.yaml) | `custom:satisfactory-production` | `filter` accepts `all`, `short`, `gap` or `extra`. Use `sort` with `net`, `made`, `efficiency`, `coverage` or `name`. Set `show_search: false` for a fixed filter. |
 | [Resources](standalone/resources.yaml) | `custom:satisfactory-resources` | Group by recipe depth. Select an item for capacity and a sample recipe. Set `filter`, `sort` and `icons` in the editor. |
+| [Storage](standalone/storage.yaml) | `custom:satisfactory-storage` | Choose `source` from `stock`, `containers`, `depot` or `buffers`. Configure `filter`, `low_threshold` and `icons`. |
 | [Factory](standalone/factory.yaml) | `custom:satisfactory-factory` | Set `category` to `all`, `getFactory`, `getGenerators` or `getExtractor`. Set `show_machines: false` for summary counts only. |
 | [Fluids](standalone/fluids.yaml) | `custom:satisfactory-fluids` | `problems_only: true` limits the card to networks reporting a flow problem. |
-| [Map](standalone/map.yaml) | `custom:satisfactory-map` | Choose `height` in pixels (240–1200), `default_zoom` (1–256), `show_search`, `show_layer_controls` and `layers`. |
+| [Map](standalone/map.yaml) | `custom:satisfactory-map` | Choose `height` in pixels (240–1200), `default_zoom` (1–256), `show_search`, `show_layer_controls` and `layers`. Enable `animate_flow_direction` and `continuous_belt_pipe` independently. |
 | [Planner](standalone/planner.yaml) | `custom:satisfactory-planner` | Use an `item` name or class, a target `rate` per minute, `objective` of `inputs` or `power`, `miner` tier 1–3 and optional `surplus` reuse. |
 
-**Native monitoring.** Server and Alerts work with the native API. Alerts adds factory problems when FRM is available. The other seven cards require FRM and a loaded save. A missing FRM connection leaves native monitoring available.
+**Native monitoring.** Server and Alerts work with the native API. Alerts adds factory problems when FRM is available. The other eight larger cards require FRM and a loaded save. A missing FRM connection leaves native monitoring available.
 
 **Common settings.** Set `title` to rename any card. To keep a card on one server, select it in the editor or set `entry` to the `sf_entry` value on **Server reachable** in **Developer tools → States**. Omit `entry` for automatic selection. Alerts, Production, Factory and Fluids accept `limit` from 1 to 100, defaulting to 10.
 
@@ -33,7 +91,38 @@ show_search: false
 show_layer_controls: false
 ```
 
-**Resource grid.** Search by item name or class and choose a make level. Raw inputs start at 0. Each manufacturing step increases the level by one above the deepest input. The catalog includes items outside your tracked sensors. Set `filter` to `all`, `active`, `short`, `extra` or `idle`. Within each level, `sort` accepts `name`, `made`, `net` or `efficiency`. Try this shortage view with the most negative balances first.
+**Shared markers** (v2.3.0+). Choose **Browse markers** to search, hide categories or zoom to a saved location. Click a map point and choose **Add marker** to save it to Home Assistant or keep it in this browser. Shared edits need control access to the loaded save sensor. For original icon PNGs, permissions and storage, see [Map markers](../README.md#map-markers).
+
+```yaml
+type: custom:satisfactory-map
+title: Shared locations
+layers: [markers, players]
+show_controls: true
+```
+
+With a configured FRM token, administrators can select a marker, adjust its ping altitude in centimetres and press **Ping**. Only the temporary ping goes into the game. Leave `show_controls` off to manage HA markers without sending pings.
+
+**Belt and pipe map** (v2.3.0+). Both switches default to off. Zoom in and select a line for details. Arrows show belt orientation and estimated pipe direction. A pulsing pipe has flow with no reliable direction. See [Map](../README.md#map) for limits and color grouping.
+
+```yaml
+type: custom:satisfactory-map
+layers: [belts, pipes, machines]
+animate_flow_direction: true
+continuous_belt_pipe: true
+```
+
+**Storage.** The [default example](standalone/storage.yaml) shows physical stock. Open any item to see where it is stored. Use `filter: falling` for depleting stock, Depot items or buffers after two readings. Containers, Depot and buffers support `low` and `full`. On containers those refer to slot occupancy. The default filter is `all`. The low threshold accepts 1–99 percent and defaults to 20. The card uses the same icon settings as Resources.
+
+```yaml
+type: custom:satisfactory-storage
+title: Low Depot supplies
+source: depot
+filter: low
+low_threshold: 25
+icons: symbols
+```
+
+**Resource grid.** Search by item name or class and choose a make level. Raw inputs start at 0. Each manufacturing step increases the level by one above the deepest input. The catalog includes items outside your tracked sensors. Set `filter` to `all`, `active`, `short`, `gap`, `extra` or `idle`. Within each level, `sort` accepts `name`, `made`, `net`, `coverage` or `efficiency`. Use `gap` with `sort: coverage` for items whose maximum production falls below maximum demand. Try this shortage view with the most negative balances first.
 
 ```yaml
 type: custom:satisfactory-resources
@@ -45,7 +134,7 @@ icons: symbols
 
 The default `icons: frm` uses PNGs from the server's `FactoryGame/Mods/FicsitRemoteMonitoring/Icons/` folder. [Dedicated servers need PNGs copied from a client](https://docs.ficsit.app/ficsitremotemonitoring/latest/icons.html). Use `icons: local` for images named by class under `/config/www/satisfactory-icons/`, such as `Desc_IronPlate_C.png`. Missing images fall back to the same built-in illustrations as `icons: symbols`.
 
-**Controls.** The supplied YAML leaves write controls hidden. Set `show_controls: true` on Power, Factory or Map after adding the FRM token to the integration. Power also requires `show_switches: true`. For machine switches, enable per-machine entities in the integration and leave `show_machines` enabled on Factory. Map pings are administrator-only. Keep credentials out of dashboard YAML.
+**Controls.** The supplied YAML leaves write controls hidden. Add the FRM token in the integration and set `show_controls: true` on Power, Factory, Machine, Production Line or Map. Power also requires `show_switches: true`. For machine and line switches enable per-machine entities and leave `show_machines` enabled on Factory. Machine and Production Line also support `tap_action: toggle` with confirmation. A line switch affects every machine using the recipe, including machines producing other outputs. Viewing a production line works without per-machine entities. Map pings are administrator-only. Keep credentials out of dashboard YAML.
 
 ## Markdown and Auto-Entities
 

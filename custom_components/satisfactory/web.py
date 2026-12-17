@@ -2,18 +2,27 @@
 
 import asyncio
 import re
+from math import dist
 from pathlib import Path
 
 from aiohttp import ClientError, web
-from homeassistant.auth.permissions.const import POLICY_READ
+from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
+from homeassistant.core import callback
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 
 from .api import APIError
 from .const import DOMAIN, LAYERS, MOVING
-from .metrics import number, objects
+from .inventory import get_storage
+from .map_markers import coordinates, game_marker
+from .metrics import number, objects, production_lines
 from .planner import catalog, solve
 from .resources import resource_grid
+from .routes import transport_routes
 from .validation import vol
 
 
@@ -28,13 +37,13 @@ async def register(hass):
     if "frontend" in hass.config.components:
         from homeassistant.components.frontend import add_extra_js_url
 
-        add_extra_js_url(hass, "/satisfactory-ui/dashboard.js?v=2.2.0")
+        add_extra_js_url(hass, "/satisfactory-ui/dashboard.js?v=2.3.0")
     hass.http.register_view(Terrain(hass))
     hass.http.register_view(ResourceIcon(hass))
     websocket_api.async_register_command(hass, dashboard_request)
 
 
-def allowed(hass, user, entry_id):
+def allowed(hass, user, entry_id, policy=POLICY_READ):
     hub = hass.data[DOMAIN].get(entry_id)
     if not user or not hub or hub.closed or not hub.frm:
         return None
@@ -45,7 +54,7 @@ def allowed(hass, user, entry_id):
     if user.is_admin or (
         world
         and world.entity_id
-        and user.permissions.check_entity(world.entity_id, POLICY_READ)
+        and user.permissions.check_entity(world.entity_id, policy)
     ):
         return hub
     return None
@@ -154,20 +163,28 @@ def position(value):
     return [round(x), round(y), round(number(value.get("z"), 0))]
 
 
-def markers(rows):
+def markers(rows, layer=None):
     """Drop inventories, bounding boxes and any other unnecessary FRM fields."""
     out = []
+    tracks = []
     for r in rows:
         feature = r.get("features") or {}
         geom = feature.get("geometry", {}) if isinstance(feature, dict) else {}
         p = position(r.get("location")) or position(geom.get("coordinates"))
         line = [q for node in objects(r.get("SplineData")) if (q := position(node))]
-        if (
-            not line
-            and (a := position(r.get("location0")))
-            and (b := position(r.get("location1")))
-        ):
-            line = [a, b]
+        if layer in ("Belts", "Pipes") or len(line) < 2:
+            a, b = position(r.get("location0")), position(r.get("location1"))
+            if len(line) < 2 and a and b:
+                line = [a, b]
+            # Spline samples aren't always ordered from connection 0 to 1.
+            elif (
+                a
+                and b
+                and len(line) >= 2
+                and dist(line[0], a) + dist(line[-1], b)
+                > dist(line[0], b) + dist(line[-1], a)
+            ):
+                line.reverse()
         if not p and not line:
             continue
         item = {
@@ -177,6 +194,8 @@ def markers(rows):
         }
         if line:
             item["path"] = line
+        if layer == "Markers":
+            item.update(game_marker(r))
         for k in (
             "Purity",
             "Exploited",
@@ -193,7 +212,12 @@ def markers(rows):
         ):
             if k in r:
                 item[k] = r[k]
-        out.append(item)
+        if layer in ("Belts", "Pipes") and len(line) >= 2:
+            tracks.append((item, r))
+        else:
+            out.append(item)
+    if tracks:
+        out.extend(transport_routes(tracks, layer == "Belts"))
     return out
 
 
@@ -207,7 +231,7 @@ async def get_layer(hub, layer):
         rows = hub.snapshots[endpoint]
     else:
         rows = await hub.cached(endpoint, hub.interval("factory_interval"))
-    return await hub.hass.async_add_executor_job(markers, rows)
+    return await hub.hass.async_add_executor_job(markers, rows, layer)
 
 
 async def optional_catalog_rows(hub, endpoint):
@@ -242,7 +266,19 @@ async def get_book(hub):
         vol.Required("entry"): str,
         vol.Required("save"): str,
         vol.Required("action"): vol.In(
-            ["layer", "recipes", "solve", "ping", "resources"]
+            [
+                "layer",
+                "recipes",
+                "solve",
+                "ping",
+                "resources",
+                "storage",
+                "lines",
+                "markers",
+                "save_marker",
+                "delete_marker",
+                "watch_markers",
+            ]
         ),
         vol.Optional("layer"): vol.In(list(LAYERS)),
         vol.Optional("settings"): dict,
@@ -262,8 +298,42 @@ async def dashboard_request(hass, connection, msg):
     try:
         if action == "layer":
             result = await get_layer(hub, msg["layer"])
+        elif action in ("markers", "save_marker", "delete_marker", "watch_markers"):
+            entry, save = msg["entry"], msg["save"]
+            signal = f"{DOMAIN}.markers.{entry}.{save}"
+            if action == "watch_markers":
+                # Notify only. Each read rechecks the current user's permissions.
+                @callback
+                def changed():
+                    connection.send_event(msg["id"], {})
+
+                connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+                    hass, signal, changed
+                )
+                connection.send_result(msg["id"])
+                changed()
+                return
+            editable = bool(allowed(hass, connection.user, entry, POLICY_CONTROL))
+            if action != "markers" and not editable:
+                connection.send_error(
+                    msg["id"],
+                    "unauthorized",
+                    "You need control access to the loaded save.",
+                )
+                return
+            result = await hub.markers.request(hub, save, generation, action, settings)
+            result["editable"] = editable
+            if action != "markers":
+                async_dispatcher_send(hass, signal)
         elif action == "resources":
             result = await get_resources(hub)
+        elif action == "storage":
+            result = await get_storage(hub)
+        elif action == "lines":
+            rows = hub.snapshots.get("getFactory")
+            if rows is None:
+                raise APIError("Factory readings unavailable")
+            result = await hass.async_add_executor_job(production_lines, rows)
         elif action == "ping":
             if not connection.user.is_admin or not hub.writable:
                 connection.send_error(
@@ -272,7 +342,7 @@ async def dashboard_request(hass, connection, msg):
                     "Pings require an administrator and FRM token.",
                 )
                 return
-            await hub.frm.ping(*(float(settings[k]) for k in ("x", "y", "z")))
+            await hub.frm.ping(*coordinates([settings[k] for k in ("x", "y", "z")]))
             result = True
         else:
             async with hub.locks.setdefault("planner", asyncio.Lock()):
@@ -283,7 +353,7 @@ async def dashboard_request(hass, connection, msg):
                     result = await hass.async_add_executor_job(
                         solve, book, settings, hub.snapshots.get("getProdStats", [])
                     )
-        if generation != hub.generation:
+        if hub.closed or generation != hub.generation:
             raise APIError("Save changed")
         connection.send_result(msg["id"], result)
     except (ValueError, KeyError, APIError, TypeError, OverflowError) as exc:

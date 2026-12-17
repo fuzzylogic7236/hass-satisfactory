@@ -1,0 +1,8 @@
+type: custom:satisfactory-production-target
+item: Iron Plate
+target_rate: 80
+display: progress
+threshold_direction: below
+warning: 80
+critical: 50
+warning_color: "#ffc76b"

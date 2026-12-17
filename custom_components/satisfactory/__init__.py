@@ -14,6 +14,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import Hub
+from .map_markers import marker_store
 from .recording import register_recording_action
 from .web import register
 
@@ -74,3 +75,8 @@ async def async_unload_entry(hass, entry):
     ok = await hass.config_entries.async_unload_platforms(entry, _platforms(hub))
     hub.closed = ok
     return ok
+
+
+async def async_remove_entry(hass, entry):
+    """Keep annotations across reloads, remove them with the server entry."""
+    await marker_store(hass, entry.entry_id).async_remove()

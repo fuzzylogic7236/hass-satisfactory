@@ -21,7 +21,7 @@ COLUMNS = (
 
 STANDALONE = (
     ("server", "alerts", "resources", "production"),
-    ("map", "factory"),
+    ("map", "storage", "factory"),
     ("power", "fluids", "planner"),
 )
 
@@ -61,6 +61,7 @@ if __name__ == "__main__":
             target,
             native,
             *sorted((EXAMPLES / "standalone").glob("*.yaml")),
+            *sorted((EXAMPLES / "grids").glob("*.yaml")),
             *sorted((EXAMPLES / "cards").glob("*.yaml")),
         ]:
             archive.write(path, path.relative_to(EXAMPLES).as_posix())
