@@ -10,6 +10,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.template import Template
 
+from custom_components.satisfactory.const import CARD_TYPES, PICKER_LEVELS
 from tools.build_examples import EXAMPLES, dashboard
 
 
@@ -62,6 +63,23 @@ def test_standalone_dashboard_matches_overview_examples():
         assert cards.count(snippet) == 1
         assert snippet["type"] == f"custom:satisfactory-{kind}"
         assert not snippet.get("show_controls")
+
+
+def test_picker_presets_match_the_gallery():
+    def types(card):
+        if card["type"] == "grid":
+            return set().union(*(types(child) for child in card["cards"]))
+        assert not card.get("show_controls")
+        return {card["type"].removeprefix("custom:satisfactory-")}
+
+    assert set(CARD_TYPES) == {p.stem for p in (EXAMPLES / "standalone").glob("*.yaml")}
+    for level in ("minimal", "balanced"):
+        parsed = yaml.safe_load(
+            (EXAMPLES / "grids" / f"{level}.yaml").read_text(encoding="utf-8")
+        )
+        assert types(parsed) <= set(PICKER_LEVELS[level])
+        if level == "minimal":
+            assert types(parsed) == set(PICKER_LEVELS[level])
 
 
 def test_unit_grid_examples():

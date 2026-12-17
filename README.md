@@ -36,7 +36,7 @@ Restart Home Assistant and reload the browser. HACS and Marketplace download the
 
 Use **Reconfigure** on the integration entry to change address, ports, certificate verification, FRM or credentials. Blank credentials on the same host retain the saved values. Use the clear checkboxes to remove them. Changing the host clears saved credentials unless you supply replacements.
 
-Use **Configure** for polling, entity options and the [recording profile](#recording-profiles).
+Use **Configure** for polling, entity options, the [dashboard card picker](#dashboard-card-picker) and the [recording profile](#recording-profiles). Enter the server hostname or IP separately from the port. Use separate ports for native HTTPS and FRM HTTP.
 
 | Group | Default | Minimum |
 |---|---:|---:|
@@ -47,6 +47,39 @@ Use **Configure** for polling, entity options and the [recording profile](#recor
 | Moving objects on a visible map | 5 s | 5 s |
 
 Each API endpoint refreshes independently. A failed map poll leaves power monitoring operational. The native API must connect at setup. FRM starts in the background, so enabling it on a server without the mod initially leaves only the native readings and session diagnostics. A slow legacy map snapshot remains available even without the interactive map open.
+
+### Dashboard card picker
+
+In **Settings → Devices & services → Satisfactory → Configure**, choose **Dashboard card picker**. Save, refresh your browser or reopen the companion app, then select **Edit dashboard → Add card** and search for Satisfactory.
+
+| Level | Cards shown | Selection |
+|---|---:|---|
+| [Minimal](examples/grids/minimal.yaml) | 5 | Server, Alerts, Metric, Trend and Alert Counter. All support native HTTPS. |
+| [Balanced](examples/grids/balanced.yaml) | 12 | Minimal plus Power, Production, Factory, Map, Storage, Circuit and Item. These seven need FRM. |
+| Full (default) | 24 | All standalone cards and their visual editors. |
+| Custom | 0–24 | Select individual cards under **Cards for Custom only**. Clear the list to hide all Satisfactory picker entries. |
+
+Only **Custom** uses the individual list. Home Assistant has one shared picker, so it combines the selections of all enabled servers. If one entry uses Full, all 24 appear. Choose the same level on each server for a uniform list.
+
+The level affects discovery only. Existing dashboards, manual YAML, visual editors and the built-in Operations dashboard continue working. Polling, permissions and the recording profile remain independent.
+
+### API health and troubleshooting
+
+Expand **API health** in Operations → Overview or the [Server card](examples/standalone/server.yaml). Each row shows the last successful read, response time, polling interval and consecutive failures. Problems appear first. Set `show_health: false` to hide the panel on a Server card. Affected tiles show a short warning for missing or delayed data.
+
+| What you see | What to check |
+|---|---|
+| Login rejected | Review the game client password in **Reconfigure**. The optional FRM token is for controls. |
+| Native API unavailable | Check the server, hostname, HTTPS port and certificate settings. |
+| Waiting for a save | Check that a world has loaded. Basic server monitoring uses native HTTPS alone. |
+| An FRM source is unavailable | Check the FRM web server and HTTP port. Other endpoints continue polling independently. |
+| Delayed | No successful scheduled read for two polling intervals plus 20 seconds. Check server load and HA logs before relying on the old value. |
+| Last read OK | The last on-demand request succeeded. Open its view to refresh it. Idle sources do not trigger a delay warning. |
+| Home Assistant disconnected | Cards hide old readings and resume when the connection returns. |
+
+Visible cards share a health request about every 15 seconds per server and save on a Home Assistant connection. It reads counters in memory without polling the game or creating new entities. Counters reset on integration reload. Changing saves clears the previous world's data. Native health requires read access to **Server reachable**. Factory details also require read access to **Loaded save**. Administrators can see both.
+
+For support, open the Satisfactory entry’s menu under **Devices & services** and select **Download diagnostics**. The integration supplies polling settings, timings, endpoint status, and entity and row counts. It omits hostnames, passwords, tokens, player and save names, coordinates, item lists, raw payloads and exception messages. Review the complete Home Assistant file before sharing.
 
 ## Recording profiles
 
@@ -86,7 +119,7 @@ Choose individual [standalone cards](#standalone-cards) for your own dashboard o
 
 Open an editable dashboard, select **Edit → Add card** and search for **Satisfactory**. Each card has a visual editor. The integration registers the cards automatically. You can mix them with native Home Assistant cards without a separate frontend download, manual resource entry or Auto-Entities.
 
-**New in v2.3.0** — Build your own dashboard with 14 small cards and 10 larger cards, including Storage. Try the [operations grid](examples/grids/operations.yaml) for production goals, power reserves, live alerts and player locations. If you’re upgrading from v2.2.0 and prefer the previous appearance, choose the custom Satisfactory theme and full layout on your existing cards.
+**v2.4.0** adds [picker levels](#dashboard-card-picker) and [API health](#api-health-and-troubleshooting). Full keeps all 24 cards visible after an upgrade. For a compact native dashboard, try the [Minimal grid](examples/grids/minimal.yaml).
 
 **Server**, **Alerts**, **Alert Counter** and the native readings in **Metric** and **Trend** work with native HTTPS alone. Factory, inventory and map data require FRM with a loaded save. All 24 cards work without a control token. If you run multiple servers, select the intended server in each card's editor.
 
@@ -263,6 +296,10 @@ Directly connected [belt segments](https://docs.ficsit.app/ficsitremotemonitorin
 
 The dashboard reads coordinates through authenticated HA WebSocket calls. HA proxies the fixed FRM terrain image. If that image is missing, the map falls back to a coordinate grid. Each standalone map opens with its own configured layers and zoom. Use the editor to change the defaults.
 
+Focus the map canvas with **Tab**. Pan with the arrow keys, hold **Shift** for a larger step, use **+** and **−** to zoom, and press **Home** to reset. **Enter** inspects the center and **Escape** clears the selection. Touch users can pan and pinch to zoom.
+
+Map viewers share prepared geometry for a given layer snapshot. Changing saves invalidates cached layers. The renderer skips off-screen objects and keeps lines that cross the view. Factory and pipe calculations run outside the Home Assistant event loop.
+
 ### Production planner
 
 Select a target material and output per minute. Choose a raw-input or estimated-power objective, miner tier and node purity. Optionally include locked recipes, exclude specific alternatives or credit current surplus. Calculate to see a dependency graph, recipe rates, machine counts, clock settings, new inputs, byproducts, power and transport estimates. **Save inputs** stores the scenario for recalculation. Planning never builds or changes anything in the game.
@@ -298,6 +335,6 @@ python tools/build_examples.py
 
 Edit examples under `examples/standalone/`, `examples/grids/` or `examples/cards/` and run `python tools/build_examples.py` to refresh both dashboards and `dist/satisfactory-cards.zip`. The integration package stays separate from the examples.
 
-The browser smoke test uses Playwright and Chromium with simulated Home Assistant and FRM data. Install Playwright in a development environment and run `node tests/dashboard.cjs`. It exercises the operations dashboard, all 24 standalone cards, theme changes, history, map popups, control confirmations, narrow grids, picker registration, visual editor changes and save transitions. It writes screenshots in `.test-artifacts/` and never connects to a live HA instance.
+The browser smoke test uses Playwright and Chromium with simulated Home Assistant and FRM data. Install Playwright in a development environment and run `node tests/dashboard.cjs`. It exercises the operations dashboard, all 24 standalone cards, theme changes, history, map popups, control confirmations, narrow grids, picker registration, visual editor changes and save transitions. It writes screenshots in `.test-artifacts/` and never connects to a live HA instance. It also tests picker changes, reconnects, keyboard controls, a narrow mobile view and a simulated 16,001-object map. The [validation workflow](.github/workflows/validate.yml) runs the test suites, verifies both archives and runs the [HACS validation action](https://www.hacs.xyz/docs/publish/action/). It does not publish releases.
 
 [HA Marketplace](https://www.home-assistant.io/integrations/marketplace/) · [HACS integration requirements](https://www.hacs.xyz/docs/publish/integration/) · [FRM API](https://docs.ficsit.app/ficsitremotemonitoring/latest/json/json.html)

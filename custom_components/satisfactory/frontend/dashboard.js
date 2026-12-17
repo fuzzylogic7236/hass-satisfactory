@@ -6,6 +6,7 @@ import { storage } from "./storage.js";
 import { cards, cardConfig, cardEditor, chooseServer, registerCards, serverLabel } from "./cards.js";
 import { renderUnit, remoteUnit } from "./units.js";
 import { dialog, unitTile, tap, openMap } from "./tile.js";
+import { attachHealth } from "./health.js";
 
 const alive = (s) => s && !["unavailable", "unknown"].includes(s.state);
 const show = (s) => (alive(s) ? (Number.isFinite(Number(s.state)) ? fmt(s.state) : s.state) : "—");
@@ -19,9 +20,24 @@ const active = (s) => s?.state === "on";
 const snapshots = new WeakMap();
 function snapshot(states) {
   if (!snapshots.has(states)) {
-    const all = Object.values(states).filter((s) => s.attributes.sf_entry);
-    const servers = all.filter((s) => s.attributes.sf_metric === "online");
-    snapshots.set(states, { all, servers });
+    const all = [],
+      servers = [],
+      entries = new Map();
+    for (const state of Object.values(states)) {
+      const { sf_entry: id, sf_source: source, sf_metric: metric, sf_id: group } = state.attributes;
+      if (!id) continue;
+      all.push(state);
+      if (metric === "online") servers.push(state);
+      if (!entries.has(id)) entries.set(id, { states: [], sources: new Map(), summary: [] });
+      const entry = entries.get(id);
+      entry.states.push(state);
+      if (!entry.sources.has(source)) entry.sources.set(source, []);
+      entry.sources.get(source).push(state);
+      if (source === "server" || source === "getSessionInfo" || group === "summary")
+        entry.summary.push(state);
+      if (metric === "world") entry.world = state;
+    }
+    snapshots.set(states, { all, servers, entries });
   }
   return snapshots.get(states);
 }
@@ -351,7 +367,13 @@ function materials(ctx) {
                 ),
               ]),
           )
-        : note("No matching items. Select materials in the integration options."),
+        : note(
+            query
+              ? "No matching materials. Clear the search or change the filter."
+              : filter !== "all"
+                ? "No tracked materials match this filter."
+                : "No tracked items. Choose materials under Configure → Always track.",
+          ),
     );
   };
   redraw();
@@ -534,7 +556,13 @@ function factory(ctx) {
                 ...(writable ? [control(ctx.card, g.run)] : []),
               ]),
           )
-        : note("No matching machines in this save."),
+        : note(
+            query
+              ? "No matching machines. Clear the search or change the view."
+              : view.value === "issues"
+                ? "No machine diagnostics reported."
+                : "No matching machines in this save.",
+          ),
     );
     if (rows.length > limit)
       result.append(
@@ -838,6 +866,7 @@ class Operations extends HTMLElement {
     const { theme, layout, accent_color } = this.config;
     this.surface.classList.toggle("custom", theme === "custom");
     this.surface.classList.toggle("single", !!cards[this.kind]?.unit);
+    this.toggleAttribute("data-sf-unit", !!cards[this.kind]?.unit);
     this.surface.classList.toggle("colored", this.config.background === "custom");
     this.surface.classList.toggle("transparent", this.config.background === "transparent");
     for (const key of ["--surface", "--ink", "--sub", "--line"]) this.surface.style.removeProperty(key);
@@ -874,8 +903,11 @@ class Operations extends HTMLElement {
     this.render(true);
   }
   set hass(value) {
+    const reconnect =
+      this._hass?.connection !== value.connection || this._hass?.connected !== value.connected;
     this._hass = value;
-    this.render(false);
+    if (reconnect) this.releaseHealth();
+    this.render(reconnect);
   }
   get hass() {
     return this._hass;
@@ -884,11 +916,16 @@ class Operations extends HTMLElement {
     this.render(true);
   }
   disconnectedCallback() {
+    this.releaseHealth();
     this.closePopup?.();
     this.stopSpark?.();
     this.dispose?.();
     this.dispose = null;
     clearTimeout(this.timer);
+  }
+  releaseHealth() {
+    this.stopHealth?.();
+    this.stopHealth = this.healthKey = this.healthView = null;
   }
   getCardSize() {
     return 12;
@@ -898,13 +935,14 @@ class Operations extends HTMLElement {
   }
   render(force) {
     if (!this.config || !this.hass || !this.isConnected) return;
-    const { all, servers } = snapshot(this.hass.states);
+    const { all, servers, entries } = snapshot(this.hass.states);
     const definition = cards[this.kind];
     const selected = this.config.entry || this.selectedEntry;
     const server = selected
       ? servers.find((s) => s.attributes.sf_entry === selected)
       : chooseServer(all, servers, this.kind, this.config);
-    if (!server) {
+    if (!server || this.hass.connected === false) {
+      this.releaseHealth();
       this.closePopup?.();
       this.stopSpark?.();
       this.dispose?.();
@@ -913,17 +951,35 @@ class Operations extends HTMLElement {
       this.live = null;
       this.main.replaceChildren(
         note(
-          selected
-            ? "Selected Satisfactory server unavailable. Check the card settings."
-            : "Waiting for a Satisfactory integration entry.",
+          this.hass.connected === false
+            ? "Home Assistant disconnected. Waiting to reconnect…"
+            : selected
+              ? "Selected Satisfactory server unavailable. Check the card settings."
+              : "Waiting for a Satisfactory integration entry.",
         ),
       );
       return;
     }
     this.entry = server.attributes.sf_entry;
-    const own = all.filter((s) => s.attributes.sf_entry === this.entry);
-    const world = own.find((s) => s.attributes.sf_metric === "world");
+    const index = entries.get(this.entry);
+    const world = index.world;
     const save = world?.attributes.active_save || "";
+    let own = index.states;
+    if (definition?.unit) {
+      if (["metric", "trend"].includes(this.kind)) {
+        own = index.summary;
+        const custom = this.config.metric === "entity" && this.hass.states[this.config.entity];
+        if (custom?.attributes?.sf_entry === this.entry && !own.includes(custom))
+          own = own.concat(custom);
+      } else {
+        const keys = ["server", "getSessionInfo", ...definition.unit.sources];
+        own = keys.flatMap((source) => index.sources.get(source) || []);
+      }
+    } else if (this.kind) {
+      own = ["server", "getSessionInfo", ...sources[this.kind]].flatMap(
+        (source) => index.sources.get(source) || [],
+      );
+    }
     const states = own.filter(({ attributes: a, entity_id }) => {
       if (a.sf_save && a.sf_save !== save) return false;
       if (this.kind === "alert-counter")
@@ -984,7 +1040,9 @@ class Operations extends HTMLElement {
       : ["Overview"];
     if (!pages.includes(this.page)) this.page = "Overview";
     const status = active(server)
-      ? own.some((s) => ["paused", "isGamePaused"].includes(s.attributes.sf_metric) && active(s))
+      ? index.summary.some(
+          (s) => ["paused", "isGamePaused"].includes(s.attributes.sf_metric) && active(s),
+        )
         ? "Paused"
         : "Online"
       : "Server offline";
@@ -1101,12 +1159,17 @@ class Operations extends HTMLElement {
               () => {
                 this.page = name;
                 this.render(true);
+                this.main.querySelector("nav .active")?.focus({ preventScroll: true });
               },
               name === this.page ? "active" : "",
             ),
           ),
         );
     this.message = el("div", { class: "bad", role: "alert" });
+    if (nav) {
+      nav.setAttribute("aria-label", "Factory views");
+      nav.querySelector(".active")?.setAttribute("aria-current", "page");
+    }
     const content = box(force ? "page enter" : "page");
     const showHeader = !definition?.unit && (!compact || this.config.title);
     this.main.replaceChildren(
@@ -1116,6 +1179,7 @@ class Operations extends HTMLElement {
       content,
     );
     const page = this.kind || this.page.toLowerCase();
+    attachHealth(this, ctx, content, server.attributes.health_supported);
     if (definition && !definition.native && !save) {
       content.append(
         note(
@@ -1228,6 +1292,6 @@ class Strategy extends HTMLElement {
   }
 }
 if (!customElements.get("satisfactory-ops")) customElements.define("satisfactory-ops", Operations);
-registerCards(Operations);
+registerCards(Operations, new URL(import.meta.url).searchParams.get("cards"));
 if (!customElements.get("ll-strategy-dashboard-satisfactory-ops"))
   customElements.define("ll-strategy-dashboard-satisfactory-ops", Strategy);

@@ -1,5 +1,6 @@
 import { el, box, button, option, fmt, note } from "./ui.js";
 import { mapMarkers } from "./markers.js";
+import { readSnapshot } from "./resources.js";
 import { beltColor, drawRoute, flowOverlay, lineDistance, routeDetails } from "./transport.js";
 
 const colors = {
@@ -75,7 +76,7 @@ export function factoryMap(ctx, pane) {
     height = 1;
   let terrain,
     url,
-    visible = !mini,
+    visible = false,
     mapVisible = true;
   const status = note("Loading map…");
   const search = el("input", {
@@ -132,15 +133,42 @@ export function factoryMap(ctx, pane) {
     return [x + (a - width / 2) / scale(), y + (b - height / 2) / scale(), 0];
   }
   const hits = [];
+  // Cache world-space extents, preserving routes that cross the viewport.
+  const bounds = new WeakMap();
+  function extent(obj) {
+    let rect = bounds.get(obj);
+    if (!rect) {
+      let [left, top] = obj.p,
+        right = left,
+        bottom = top,
+        length = 0;
+      let previous;
+      for (const point of obj.path) {
+        const [px, py] = point;
+        left = Math.min(left, px);
+        right = Math.max(right, px);
+        top = Math.min(top, py);
+        bottom = Math.max(bottom, py);
+        if (previous) length += Math.hypot(px - previous[0], py - previous[1]);
+        previous = point;
+      }
+      rect = { left, top, right, bottom, length };
+      bounds.set(obj, rect);
+    }
+    return rect;
+  }
   function draw() {
     paint = 0;
     const c = context,
       ratio = Math.min(devicePixelRatio, 2);
     width = canvas.clientWidth || 1;
     height = canvas.clientHeight || 1;
-    canvas.width = width * ratio;
-    canvas.height = height * ratio;
-    c.scale(ratio, ratio);
+    if (canvas.width !== Math.round(width * ratio)) canvas.width = Math.round(width * ratio);
+    if (canvas.height !== Math.round(height * ratio)) canvas.height = Math.round(height * ratio);
+    c.setTransform(ratio, 0, 0, ratio, 0, 0);
+    c.globalAlpha = 1;
+    c.lineWidth = 1;
+    c.font = "10px sans-serif";
     c.fillStyle = "#0c1319";
     c.fillRect(0, 0, width, height);
     if (terrain) {
@@ -153,6 +181,8 @@ export function factoryMap(ctx, pane) {
     c.strokeStyle = "rgba(189,217,233,.12)";
     c.beginPath();
     const [west, north] = world(0, 0);
+    const [east, south] = world(width, height);
+    const pad = 5 / scale();
     for (let a = Math.ceil(west / distance) * distance; a < west + width / scale(); a += distance) {
       const u = screen([a, 0])[0];
       c.moveTo(u, 0);
@@ -176,6 +206,11 @@ export function factoryMap(ctx, pane) {
     for (const layer of order) {
       const isMarker = layer === "Markers";
       for (const obj of isMarker ? directory.rows() : cache[layer] || []) {
+        if (
+          !obj.path?.length &&
+          (obj.p[0] < west || obj.p[0] > east || obj.p[1] < north || obj.p[1] > south)
+        )
+          continue;
         if (isMarker) {
           if (!directory.visible(obj) || !directory.matches(obj, q)) continue;
         } else if (q && ![obj.name, obj.Recipe, obj.Fluid].join(" ").toLowerCase().includes(q))
@@ -185,6 +220,23 @@ export function factoryMap(ctx, pane) {
           ((purity.value && obj.Purity !== purity.value) || (free.checked && obj.Exploited))
         )
           continue;
+        if (obj.path?.length) {
+          const b = extent(obj);
+          if (
+            b.right < west - pad ||
+            b.bottom < north - pad ||
+            b.left > east + pad ||
+            b.top > south + pad
+          ) {
+            // Preserve the arrow spacing across parts of a run outside the viewport.
+            if (runs && isRoute(layer)) {
+              const key = layer + ":" + (obj.run ?? obj.id);
+              if (!runs.has(key)) runs.set(key, []);
+              runs.get(key).push({ skip: b.length * scale() });
+            }
+            continue;
+          }
+        }
         const [a, b] = screen(obj.p);
         const route = isRoute(layer) && obj.path?.length >= 2;
         const tint =
@@ -255,7 +307,9 @@ export function factoryMap(ctx, pane) {
     c.fillText(fmt(distance / 100) + " m grid · " + fmt(zoom) + "×", 16, height - 16);
     status.textContent =
       hits.length +
-      " visible" +
+      " visible · " +
+      fmt(zoom) +
+      "×" +
       (hint ? " · " + hint : "") +
       (terrain ? "" : " · Coordinate view") +
       (errors.size ? " · Unavailable " + [...errors].join(", ") : "");
@@ -362,8 +416,8 @@ export function factoryMap(ctx, pane) {
   async function fetchLayer(layer) {
     pending.add(layer);
     try {
-      const rows = await ctx.ws("layer", { layer });
-      if (stopped) return;
+      const rows = await readSnapshot(ctx.card.hass, ctx.entry, ctx.save, "layer", layer);
+      if (stopped || !layers.has(layer)) return;
       if (layer === "Markers") directory.setGame(rows);
       else cache[layer] = rows;
       if (mini && layer === "Players" && config.player) {
@@ -384,6 +438,7 @@ export function factoryMap(ctx, pane) {
       }
       errors.delete(layer);
     } catch {
+      if (stopped || !layers.has(layer)) return;
       errors.add(layer);
       if (mini && layer === "Players" && config.player) followStatus = "Player data unavailable";
       delete cache[layer];
@@ -391,10 +446,11 @@ export function factoryMap(ctx, pane) {
       else clearSelection(layer);
     } finally {
       pending.delete(layer);
-      due[layer] =
-        Date.now() +
-        1000 *
-          (moving.includes(layer) ? ctx.options.map_interval || 5 : ctx.options.factory_interval || 60);
+      const interval = moving.includes(layer)
+        ? ctx.options.map_interval || 5
+        : ctx.options.factory_interval || 60;
+      if (layers.has(layer))
+        due[layer] = Date.now() + 1000 * (errors.has(layer) ? Math.min(interval, 15) : interval);
       redraw();
     }
   }
@@ -409,6 +465,7 @@ export function factoryMap(ctx, pane) {
   }
   function refresh() {
     if (stopped || document.hidden || !visible) return;
+    if (!terrainStarted) loadTerrain();
     syncMotion();
     if (layers.has("Markers")) directory.refresh();
     for (const l of layers) if (!pending.has(l) && !(due[l] > Date.now())) fetchLayer(l);
@@ -419,6 +476,9 @@ export function factoryMap(ctx, pane) {
     else {
       layers.delete(layer);
       errors.delete(layer);
+      delete cache[layer];
+      delete due[layer];
+      if (layer === "Markers") directory.setGame([]);
       clearSelection(layer);
     }
     if (!config.layers) save({ layers: [...layers] });
@@ -469,16 +529,23 @@ export function factoryMap(ctx, pane) {
       label,
     );
   }
+  function resetView() {
+    zoom = config.default_zoom || 1;
+    x = config.center_x ?? mid;
+    y = config.center_y ?? 0;
+    redraw();
+  }
+  const zoomButton = (label, text, factor) =>
+    el(
+      "button",
+      { type: "button", "aria-label": label, title: label, onclick: () => magnify(factor) },
+      text,
+    );
   const toolbar = box(
     "tools",
-    button("−", () => magnify(0.5)),
-    button("+", () => magnify(2)),
-    button("Reset", () => {
-      zoom = config.default_zoom || 1;
-      x = config.center_x ?? mid;
-      y = config.center_y ?? 0;
-      redraw();
-    }),
+    zoomButton("Zoom out", "−", 0.5),
+    zoomButton("Zoom in", "+", 2),
+    button("Reset", resetView),
     config.show_search === false ? null : search,
     button("Browse markers", directory.browse),
   );
@@ -507,7 +574,52 @@ export function factoryMap(ctx, pane) {
         }
       };
     }
-  } else frame.append(toolbar);
+  } else {
+    frame.append(toolbar);
+    canvas.setAttribute(
+      "aria-description",
+      "Arrow keys pan. Plus and minus zoom. Home resets. Enter inspects the center. Escape clears the selection.",
+    );
+    canvas.onkeydown = (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const step = (event.shiftKey ? 120 : 40) / scale();
+      switch (event.key) {
+        case "ArrowLeft":
+          x -= step;
+          break;
+        case "ArrowRight":
+          x += step;
+          break;
+        case "ArrowUp":
+          y -= step;
+          break;
+        case "ArrowDown":
+          y += step;
+          break;
+        case "+":
+        case "=":
+          magnify(2);
+          break;
+        case "-":
+          magnify(0.5);
+          break;
+        case "Home":
+          resetView();
+          break;
+        case "Enter":
+          inspect({ offsetX: width / 2, offsetY: height / 2 });
+          break;
+        case "Escape":
+          if (!selected) return;
+          clearSelection();
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+      redraw();
+    };
+  }
   if (!mini && config.show_layer_controls !== false) {
     const filters = [purity, el("label", { class: "check" }, free, "Free nodes")];
     if (config.layers) {
@@ -550,27 +662,38 @@ export function factoryMap(ctx, pane) {
   });
   view.observe(frame);
   view.observe(viewport);
+  let terrainStarted = false;
+  const terrainRequest = new AbortController();
   const timer = setInterval(refresh, 1000);
-  refresh();
-  ctx.card.hass
-    .fetchWithAuth("/api/satisfactory/" + ctx.entry + "/terrain")
-    .then(async (resp) => {
+  document.addEventListener("visibilitychange", refresh);
+  async function loadTerrain() {
+    terrainStarted = true;
+    try {
+      const resp = await ctx.card.hass.fetchWithAuth("/api/satisfactory/" + ctx.entry + "/terrain", {
+        signal: terrainRequest.signal,
+      });
       if (!resp.ok || stopped) return;
       const blob = await resp.blob();
       if (stopped) return;
       const image = new Image();
       image.src = url = URL.createObjectURL(blob);
       await image.decode();
+      if (stopped) return;
       terrain = image;
       redraw();
-    })
-    .catch(() => redraw());
+    } catch {
+      // The coordinate grid remains usable even without the optional terrain image.
+      if (!stopped) redraw();
+    }
+  }
   return () => {
     stopped = true;
+    terrainRequest.abort();
     directory.dispose();
     observer.disconnect();
     view.disconnect();
     clearInterval(timer);
+    document.removeEventListener("visibilitychange", refresh);
     cancelAnimationFrame(paint);
     flow?.dispose();
     if (url) URL.revokeObjectURL(url);

@@ -420,12 +420,13 @@ export function resources(ctx, pane) {
 
 // Share simultaneous read-only tile requests within one connection and save.
 const pendingReads = new WeakMap();
-export function readInventory(hass, entry, save, action = "storage") {
+export function readSnapshot(hass, entry, save, action = "storage", layer) {
   const connection = hass.connection || hass;
   if (!pendingReads.has(connection)) pendingReads.set(connection, new Map());
   const requests = pendingReads.get(connection);
-  const key = JSON.stringify([hass.user?.id, entry, save, action]);
-  const request = action === "players" ? { action: "layer", layer: "Players" } : { action };
+  if (action === "players") layer = "Players";
+  const request = layer ? { action: "layer", layer } : { action };
+  const key = JSON.stringify([hass.user?.id, entry, save, request.action, request.layer]);
   if (!requests.has(key))
     requests.set(
       key,
@@ -446,7 +447,7 @@ export function watchSnapshot(ctx, pane, action, details, images, update, failed
     if (stopped || pending || !visible || document.hidden || Date.now() < due) return;
     pending = true;
     try {
-      const data = await readInventory(ctx.card.hass, ctx.entry, ctx.save, action);
+      const data = await readSnapshot(ctx.card.hass, ctx.entry, ctx.save, action);
       if (stopped) return;
       update(data);
       due =

@@ -1,4 +1,5 @@
 type: custom:satisfactory-server
 title: Server status
 show_session: true
+show_health: true
 show_recorder: true

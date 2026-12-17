@@ -1,0 +1,28 @@
+type: grid
+columns: 1
+square: false
+cards:
+  - type: custom:satisfactory-server
+    title: Server status
+    show_health: true
+    show_session: false
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: custom:satisfactory-metric
+        metric: gamePhase
+        title: Assembly phase
+      - type: custom:satisfactory-alert-counter
+        severity: critical
+        display: statistic
+  - type: custom:satisfactory-trend
+    metric: averageTickRate
+    hours: 2
+    threshold_direction: below
+    warning: 25
+    critical: 15
+  - type: custom:satisfactory-alerts
+    severity: all
+    limit: 4
+    layout: compact

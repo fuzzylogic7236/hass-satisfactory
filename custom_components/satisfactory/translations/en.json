@@ -31,7 +31,8 @@
       }
     },
     "error": {
-      "invalid_host": "Enter a hostname or IP address.",
+      "invalid_host": "Enter a hostname or IP address without a scheme, port or path. Put the port in its own field.",
+      "same_port": "Use the FRM HTTP port, usually 8080, separately from the native HTTPS port.",
       "cannot_connect": "Cannot reach the native HTTPS API. Check the hostname, port and certificate.",
       "invalid_auth": "The game server rejected the credentials."
     },
@@ -44,8 +45,10 @@
     "step": {
       "init": {
         "title": "Monitoring",
-        "description": "Intervals are in seconds. Enter comma-separated item or class names. Explicit tracking overrides exclusions. The recording profile controls long-term statistics. To filter history, download Recorder YAML from Overview after saving and merge it into your Recorder configuration.",
+        "description": "The card picker combines the selections of all enabled servers. Refresh your browser after saving. Existing cards and manual YAML always work. Intervals are in seconds. Separate item names with commas. Explicit tracking overrides exclusions. Recording profiles control statistics. Download Recorder YAML from Overview to filter history.",
         "data": {
+          "card_picker": "Dashboard card picker",
+          "picker_cards": "Cards for Custom only (empty hides all)",
           "recording_profile": "Recording profile",
           "server_interval": "Native API (10–3600)",
           "power_interval": "Session, switches and power (10–3600)",
@@ -62,6 +65,14 @@
     }
   },
   "selector": {
+    "card_picker": {
+      "options": {
+        "minimal": "Minimal · 5 native cards",
+        "balanced": "Balanced · 12 everyday cards",
+        "full": "Full · All 24 cards",
+        "custom": "Custom · Choose individual cards"
+      }
+    },
     "recording_profile": {
       "options": {
         "minimal": "Minimal · Server, power and alerts",

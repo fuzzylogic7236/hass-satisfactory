@@ -132,10 +132,10 @@ details{padding:10px 0}summary{cursor:pointer}details .layers{max-height:190px;o
 .standalone.compact .issue{padding-top:6px}
 .standalone.compact .layers{margin:6px 0}
 .standalone.full{padding:18px}
-.single,.single main,.single .page,.single .catalog{height:100%}
-.single .standalone{padding:0}
+:host([data-sf-unit]),.single,.single .standalone,.single .page,.single .catalog,.single .line-tile{display:flex;flex-direction:column;flex:1 1 auto;min-width:0}
+.single .standalone{padding:0;margin:0 auto;width:100%}
 .single .note{padding:12px}
-.single .unit{width:100%;height:100%;display:flex;align-items:center;gap:12px;padding:12px 14px;text-align:left;border:0;background:transparent;min-height:72px}
+.single .unit{width:100%;flex:1 1 auto;display:flex;align-items:center;gap:12px;padding:12px 14px;text-align:left;border:0;background:transparent;min-height:72px}
 .single button.unit:hover{background:var(--field)}
 .unit .badge{flex:none;display:grid;place-items:center;border-radius:50%;width:40px;height:40px;background:color-mix(in srgb,currentColor 13%,transparent);--mdc-icon-size:23px}
 .unit .badge:not(.good,.bad,.warn){color:var(--accent)}
@@ -170,11 +170,22 @@ ha-card.colored{background:var(--surface);--panel:var(--surface)}
 .single .mini canvas{touch-action:auto;cursor:inherit}
 .mini [role=button]{cursor:pointer}
 .mini [role=button]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.single .standalone:has(.unit-extra) .unit{height:auto}
-.single .line-tile:not(:has(.unit-extra)){height:100%}
 .mini h3{padding:9px 12px}
 .unit-extra{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 14px 12px}
 .unit-extra button{font-size:13px;padding:5px 10px}
+.health{font-size:13px;color:var(--ink);margin:8px 0}
+.health summary{cursor:pointer;display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;min-height:40px;border-bottom:1px solid var(--line);font-size:14px;color:var(--ink)}
+.health summary::before{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 3px}
+.health details[open] summary::before{transform:rotate(45deg)}
+.health summary>span:last-child{margin-left:auto;font-size:13px}
+.health-row{display:flex;gap:12px;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.health-row>div:last-child{text-align:right}
+.health-row .sub{display:block;font-size:12px;line-height:1.45}
+.health-row strong{font-weight:550}
+.health-alert{color:var(--orange);border-left:3px solid currentColor;padding:4px 10px}
+.single .health-alert{margin:8px 10px 0}
+summary:focus-visible,canvas:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media(pointer:coarse){button:not(.link),select,summary,nav button{min-height:42px}.check{min-height:38px}}
 @container(max-width:210px){
   .single .unit{padding:11px 12px;gap:6px;align-items:flex-start;flex-direction:column}
   .unit .badge{width:30px;height:30px;--mdc-icon-size:19px}

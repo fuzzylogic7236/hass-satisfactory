@@ -4,6 +4,7 @@ import asyncio
 from time import monotonic
 
 from .api import APIError
+from .health import on_demand
 from .metrics import ident, key, number
 
 SOURCES = {
@@ -146,7 +147,7 @@ async def get_storage(hub):
 
     async def read(endpoint):
         try:
-            return await hub.frm.rows(endpoint)
+            return await on_demand(hub, endpoint, interval)
         except APIError:
             return None
 

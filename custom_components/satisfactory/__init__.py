@@ -16,7 +16,7 @@ from .const import (
 from .coordinator import Hub
 from .map_markers import marker_store
 from .recording import register_recording_action
-from .web import register
+from .web import register, sync_picker
 
 
 async def async_setup(hass, config):
@@ -34,6 +34,7 @@ def _platforms(hub):
 
 
 async def async_setup_entry(hass, entry):
+    sync_picker(hass)
     data = entry.data
     session = async_get_clientsession(hass)
     native = ServerClient(
@@ -59,6 +60,8 @@ async def async_setup_entry(hass, entry):
     def unregister():
         hub.closed = True
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        if entry.disabled_by:
+            sync_picker(hass, removing=entry.entry_id)
 
     entry.async_on_unload(unregister)
     await hass.config_entries.async_forward_entry_setups(entry, _platforms(hub))
@@ -79,4 +82,5 @@ async def async_unload_entry(hass, entry):
 
 async def async_remove_entry(hass, entry):
     """Keep annotations across reloads, remove them with the server entry."""
+    sync_picker(hass, removing=entry.entry_id)
     await marker_store(hass, entry.entry_id).async_remove()

@@ -1,10 +1,35 @@
 # Satisfactory dashboard cards
 
-Satisfactory for Home Assistant **v2.3.0** bundles **24 standalone cards** with visual editors. Try the [operations grid](grids/operations.yaml) for FRM or the [native grid](grids/native.yaml) for a server without mods. The [Markdown and Auto-Entities examples](#markdown-and-auto-entities) also work on v2.1.0. All examples work without a control token.
+Satisfactory for Home Assistant **v2.4.0** bundles **24 standalone cards** with visual editors. Try the [operations grid](grids/operations.yaml) for FRM or the [native grid](grids/native.yaml) for a server without mods. The [Markdown and Auto-Entities examples](#markdown-and-auto-entities) also work on v2.1.0. All examples work without a control token.
 
 ## Standalone cards
 
 After installing the integration, restart Home Assistant and reload the browser. Open **Edit dashboard → Add card**, search for **Satisfactory** and select a card. Each has a visual editor. For YAML, choose **Manual** and paste one of the individual files below. To try the ten larger cards together, paste [standalone-dashboard.yaml](standalone-dashboard.yaml) into the raw configuration editor of a **new, empty dashboard**. No additional HACS frontend packages are required.
+
+### Choose how many cards appear
+
+Under **Settings → Devices & services → Satisfactory → Configure**, change **Dashboard card picker**, save and refresh your browser. The picker is shared across enabled servers and includes every card selected by any of them. Hidden cards still work in YAML, existing dashboards and visual editors. Recording profiles are configured separately.
+
+| Level | What appears in Add card | Try it |
+|---|---|---|
+| Minimal | 5 cards with native readings | Paste the [Minimal grid](grids/minimal.yaml) into a Manual card. It uses Server, Metric, Trend, Alert Counter and Alerts. |
+| Balanced | 12 cards | Try the [Balanced grid](grids/balanced.yaml) with FRM. Change Iron Plate to a tracked item. |
+| Full (default) | All 24 cards | The [Operations grid](grids/operations.yaml) includes specialized cards for production lines, inventory and player locations. |
+| Custom | Your selection, including none | For a short factory list, choose Server, Circuit, Production Target and Mini Map under **Cards for Custom only**. |
+
+### Check data freshness
+
+Expand **API health** on the [Server card](standalone/server.yaml) for the last successful read and individual endpoint issues. This uses the integration’s existing data and works with native HTTPS alone. Use this compact example when you want health without the full session details.
+
+```yaml
+type: custom:satisfactory-server
+title: Server health
+layout: compact
+show_session: false
+show_health: true
+```
+
+The health row is visible by default. Set `show_health: false` to hide it. A **Delayed** warning means the last successful scheduled sample is more than two poll intervals plus 20 seconds old. Inventory and other on-demand reads can stay idle until you open the relevant view. See [health and troubleshooting](../README.md#api-health-and-troubleshooting).
 
 ### Single-reading cards
 
@@ -65,7 +90,7 @@ tap_action: more-info
 
 | YAML | Card type | Useful settings |
 |---|---|---|
-| [Server](standalone/server.yaml) | `custom:satisfactory-server` | `show_session` shows native game state, phase, active schematic and save play time. FRM adds world time. `show_recorder` adds the administrator export for all servers. |
+| [Server](standalone/server.yaml) | `custom:satisfactory-server` | `show_health` toggles API status. `show_session` shows native game state, phase, active schematic and save play time. FRM adds world time. `show_recorder` adds the administrator export for all servers. |
 | [Alerts](standalone/alerts.yaml) | `custom:satisfactory-alerts` | `severity` accepts `all` or `critical`. Critical events appear first. |
 | [Power](standalone/power.yaml) | `custom:satisfactory-power` | Select a `circuit` such as `"0"` or omit it for all. `hours` defaults to 2. Use 0 to hide history or up to 48 for a longer chart. `show_switches` displays power switches. |
 | [Production](standalone/production.yaml) | `custom:satisfactory-production` | `filter` accepts `all`, `short`, `gap` or `extra`. Use `sort` with `net`, `made`, `efficiency`, `coverage` or `name`. Set `show_search: false` for a fixed filter. |

@@ -147,7 +147,11 @@ export function flowOverlay(frame) {
       let start = 0;
       const legs = [],
         unknown = [];
-      for (const { points, path, sign } of run) {
+      for (const { points, path, sign, skip } of run) {
+        if (skip != null) {
+          start += skip;
+          continue;
+        }
         if (sign === 0 && path) unknown.push(path);
         for (let i = 1; i < points.length; i++) {
           const [x, y] = points[i - 1];

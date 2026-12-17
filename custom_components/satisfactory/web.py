@@ -16,7 +16,8 @@ from homeassistant.helpers.dispatcher import (
 )
 
 from .api import APIError
-from .const import DOMAIN, LAYERS, MOVING
+from .const import CARD_TYPES, DOMAIN, LAYERS, MOVING, picker_cards
+from .health import snapshot
 from .inventory import get_storage
 from .map_markers import coordinates, game_marker
 from .metrics import number, objects, production_lines
@@ -24,6 +25,31 @@ from .planner import catalog, solve
 from .resources import resource_grid
 from .routes import transport_routes
 from .validation import vol
+
+
+def sync_picker(hass, *, removing=None):
+    """HA has a single browser-wide picker. Merge enabled servers' choices."""
+    if "frontend" not in hass.config.components:
+        return
+    from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
+
+    entries = getattr(hass, "config_entries", None)
+    selections = [
+        picker_cards(entry.options)
+        for entry in (entries.async_entries(DOMAIN) if entries else ())
+        if not entry.disabled_by and entry.entry_id != removing
+    ]
+    selected = set().union(*selections) if selections else set(CARD_TYPES)
+    url = "/satisfactory-ui/dashboard.js?v=2.4.0"
+    if selected != set(CARD_TYPES):
+        url += "&cards=" + ",".join(sorted(selected))
+    key = f"{DOMAIN}.frontend_url"
+    previous = hass.data.get(key)
+    if url != previous:
+        if previous:
+            remove_extra_js_url(hass, previous)
+        add_extra_js_url(hass, url)
+        hass.data[key] = url
 
 
 async def register(hass):
@@ -34,27 +60,27 @@ async def register(hass):
             )
         ]
     )
-    if "frontend" in hass.config.components:
-        from homeassistant.components.frontend import add_extra_js_url
-
-        add_extra_js_url(hass, "/satisfactory-ui/dashboard.js?v=2.3.0")
+    sync_picker(hass)
     hass.http.register_view(Terrain(hass))
     hass.http.register_view(ResourceIcon(hass))
     websocket_api.async_register_command(hass, dashboard_request)
 
 
-def allowed(hass, user, entry_id, policy=POLICY_READ):
+def allowed(hass, user, entry_id, policy=POLICY_READ, *, native=False):
     hub = hass.data[DOMAIN].get(entry_id)
-    if not user or not hub or hub.closed or not hub.frm:
+    if not user or not hub or hub.closed or (not native and not hub.frm):
         return None
-    world = next(
-        (hub.entities.get(k) for k, r in hub.records.items() if r.metric == "world"),
+    if user.is_admin:
+        return hub
+    metric = "online" if native else "world"
+    entity = next(
+        (hub.entities.get(k) for k, r in hub.records.items() if r.metric == metric),
         None,
     )
-    if user.is_admin or (
-        world
-        and world.entity_id
-        and user.permissions.check_entity(world.entity_id, policy)
+    if (
+        entity
+        and entity.entity_id
+        and user.permissions.check_entity(entity.entity_id, policy)
     ):
         return hub
     return None
@@ -221,6 +247,29 @@ def markers(rows, layer=None):
     return out
 
 
+async def prepared(hub, key, source, rows, prepare, *args):
+    """Share a single transformation per immutable poll, even across browsers."""
+    generation = hub.generation
+
+    def check():
+        current = (
+            hub.cache.get(source, (None, None))[1]
+            if source in MOVING or source not in hub.feeds
+            else hub.snapshots.get(source)
+        )
+        if hub.closed or generation != hub.generation or current is not rows:
+            raise APIError("Readings changed. Retrying on the next refresh.")
+
+    async with hub.locks.setdefault(key, asyncio.Lock()):
+        check()
+        previous, result = hub.cache.get(key, (None, None))
+        if previous is not rows:
+            result = await hub.hass.async_add_executor_job(prepare, rows, *args)
+            check()
+            hub.cache[key] = (rows, result)
+        return result
+
+
 async def get_layer(hub, layer):
     endpoint = LAYERS[layer]
     if endpoint in MOVING:
@@ -231,7 +280,7 @@ async def get_layer(hub, layer):
         rows = hub.snapshots[endpoint]
     else:
         rows = await hub.cached(endpoint, hub.interval("factory_interval"))
-    return await hub.hass.async_add_executor_job(markers, rows, layer)
+    return await prepared(hub, "layer:" + endpoint, endpoint, rows, markers, layer)
 
 
 async def optional_catalog_rows(hub, endpoint):
@@ -268,6 +317,7 @@ async def get_book(hub):
         vol.Required("action"): vol.In(
             [
                 "layer",
+                "health",
                 "recipes",
                 "solve",
                 "ping",
@@ -286,6 +336,16 @@ async def get_book(hub):
 )
 @websocket_api.async_response
 async def dashboard_request(hass, connection, msg):
+    if msg["action"] == "health":
+        hub = allowed(hass, connection.user, msg["entry"], native=True)
+        if not hub:
+            connection.send_error(
+                msg["id"], "unavailable", "Server health unavailable."
+            )
+            return
+        world = allowed(hass, connection.user, msg["entry"])
+        connection.send_result(msg["id"], snapshot(hub, include_world=bool(world)))
+        return
     hub = allowed(hass, connection.user, msg["entry"])
     if not hub or not hub.save or hub.save != msg["save"]:
         connection.send_error(
@@ -333,7 +393,7 @@ async def dashboard_request(hass, connection, msg):
             rows = hub.snapshots.get("getFactory")
             if rows is None:
                 raise APIError("Factory readings unavailable")
-            result = await hass.async_add_executor_job(production_lines, rows)
+            result = await prepared(hub, "lines", "getFactory", rows, production_lines)
         elif action == "ping":
             if not connection.user.is_admin or not hub.writable:
                 connection.send_error(

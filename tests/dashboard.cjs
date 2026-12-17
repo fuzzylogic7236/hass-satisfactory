@@ -422,6 +422,7 @@ async function test() {
     await require("./units.cjs")(page, out);
     await require("./singles.cjs")(page, out);
     await require("./markers.cjs")(page, out);
+    await require("./health.cjs")(page, out);
     assert.deepEqual(errors, []);
     console.log(
       "Dashboard passed: native only, admin Recorder download, all nine tabs, resources, storage, interactive layers, planner, mobile.",

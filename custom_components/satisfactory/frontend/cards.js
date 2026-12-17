@@ -1,7 +1,7 @@
 // One configuration contract for the picker, YAML, and the visual editor.
 import { el, option, field } from "./ui.js";
 import { layerNames, defaultLayers } from "./map.js";
-import { readInventory } from "./resources.js";
+import { readSnapshot } from "./resources.js";
 import { metricSource } from "./units.js";
 
 const toggle = (label, value = true) => ({ label, value });
@@ -176,6 +176,7 @@ export const cards = {
     size: 4,
     fields: {
       show_session: toggle("Show session details and play time"),
+      show_health: toggle("Show API health and last successful updates"),
       show_recorder: toggle("Show Recorder export for administrators", false),
     },
   },
@@ -609,7 +610,7 @@ class CardEditor extends HTMLElement {
       this.stockKey = key;
       this.inventory = null;
       if (id && save && this._hass?.callWS) {
-        readInventory(this._hass, id, save, action)
+        readSnapshot(this._hass, id, save, action)
           .then((result) => {
             if (key !== this.stockKey) return;
             this.inventory = result;
@@ -817,10 +818,14 @@ export function cardEditor(kind) {
   return editor;
 }
 
-export function registerCards(Base) {
+export function registerCards(Base, selection = null) {
   const editor = "satisfactory-card-editor";
   if (!customElements.get(editor)) customElements.define(editor, CardEditor);
   const picker = (window.customCards ||= []);
+  const visible = selection == null ? null : new Set(selection.split(","));
+  // Keep every custom element defined so existing cards and manual YAML still work.
+  const owned = new Set(Object.keys(cards).map((kind) => "satisfactory-" + kind));
+  for (let i = picker.length - 1; i >= 0; i--) if (owned.has(picker[i].type)) picker.splice(i, 1);
   for (const [kind, definition] of Object.entries(cards)) {
     const type = "satisfactory-" + kind;
     if (!customElements.get(type)) {
@@ -845,7 +850,7 @@ export function registerCards(Base) {
         },
       );
     }
-    if (!picker.some((entry) => entry.type === type))
+    if (!visible || visible.has(kind))
       picker.push({
         type,
         name: "Satisfactory • " + definition.title,

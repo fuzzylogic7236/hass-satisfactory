@@ -1,0 +1,28 @@
+type: grid
+columns: 2
+square: false
+cards:
+  - type: custom:satisfactory-metric
+    metric: numConnectedPlayers
+  - type: custom:satisfactory-alert-counter
+    severity: all
+  - type: custom:satisfactory-circuit
+    metric: reserve
+    threshold_direction: below
+    warning: 100
+    critical: 0
+  - type: custom:satisfactory-item
+    item: Iron Plate
+    metric: net
+    threshold_direction: below
+    warning: 0
+  - type: custom:satisfactory-map
+    layout: compact
+    layers: [players, markers]
+    height: 280
+    show_search: false
+    show_layer_controls: false
+  - type: custom:satisfactory-storage
+    layout: compact
+    source: stock
+    filter: falling

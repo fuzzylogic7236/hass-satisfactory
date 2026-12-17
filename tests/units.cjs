@@ -139,7 +139,7 @@ module.exports = async (page, out) => {
     const leaked = c.surface.textContent.includes("Producing");
     c.setConfig({ metric: "idle" });
     const world = c.entry;
-    const { readInventory } = await import("/resources.js");
+    const { readSnapshot } = await import("/resources.js");
     const calls = [];
     const data = {
       ...hass,
@@ -150,12 +150,17 @@ module.exports = async (page, out) => {
       },
     };
     await Promise.all([
-      readInventory(data, "one", "a"),
-      readInventory({ ...data }, "one", "a"),
-      readInventory(data, "two", "a"),
-      readInventory(data, "one", "b"),
+      readSnapshot(data, "one", "a"),
+      readSnapshot({ ...data }, "one", "a"),
+      readSnapshot(data, "two", "a"),
+      readSnapshot(data, "one", "b"),
     ]);
-    await readInventory(data, "one", "a");
+    await readSnapshot(data, "one", "a");
+    await Promise.all([
+      readSnapshot(data, "one", "a", "players"),
+      readSnapshot(data, "one", "a", "layer", "Players"),
+      readSnapshot(data, "one", "a", "layer", "Pipes"),
+    ]);
     return { owner, leaked, world, calls };
   });
   assert.deepEqual(isolation, {
@@ -166,6 +171,8 @@ module.exports = async (page, out) => {
       ["one", "a"],
       ["two", "a"],
       ["one", "b"],
+      ["one", "a"],
+      ["one", "a"],
       ["one", "a"],
     ],
   });

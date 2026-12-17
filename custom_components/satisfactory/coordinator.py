@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import APIError, NotReady
 from .const import DOMAIN, FACTORY, FAST, INTERVALS, SLOW
 from .entity import remove_stale
+from .health import Endpoint, on_demand
 from .map_markers import MarkerBook
 from .metrics import (
     Reading,
@@ -46,6 +47,21 @@ def slug(name):
     return sha256(name.encode()).hexdigest()[:16]
 
 
+@dataclass
+class Processed:
+    """A single snapshot and its derived entity groups, prepared off the HA loop."""
+
+    rows: list
+    groups: dict
+
+
+def pipe_readings(pipes, sources):
+    devices = None
+    if all(rows is not None for rows in sources):
+        devices = {uid: row for rows in sources for row in rows if (uid := ident(row))}
+    return networks(pipes, devices)
+
+
 class Feed(DataUpdateCoordinator):
     def __init__(self, hub, source, interval):
         super().__init__(
@@ -58,15 +74,34 @@ class Feed(DataUpdateCoordinator):
         self.hub = hub
         self.source = source
 
+    async def _frm_data(self):
+        rows = await self.hub.frm.rows(self.source)
+        if self.source in FACTORY:
+            return Processed(
+                rows,
+                await self.hub.hass.async_add_executor_job(
+                    machines, rows, self.source, self.hub.options, self.hub.writable
+                ),
+            )
+        if self.source == "getProdStats":
+            return Processed(
+                rows,
+                await self.hub.hass.async_add_executor_job(
+                    items, rows, self.hub.options
+                ),
+            )
+        return rows
+
     async def _async_update_data(self):
         generation = self.hub.generation
+        health = self.hub.health[self.source]
         try:
             if self.source == "server":
-                return await self.hub.native.state()
+                return await health.read(self.hub.native.state)
             if self.source != "getSessionInfo" and not self.hub.save:
                 return None
-            rows = await self.hub.frm.rows(self.source)
-            if generation != self.hub.generation:
+            rows = await health.read(self._frm_data)
+            if generation != self.hub.generation or self.hub.closed:
                 return None
             return rows
         except NotReady as exc:
@@ -88,9 +123,12 @@ class Hub:
         self.cache = {}
         self.locks = {}
         self.records = {}
+        self.record_ids = {}
+        self.health = {}
         self.entities = {}
         self.adders = {}
         self.snapshots = {}
+        self.pipe_task = None
         self.feeds = {}
         self.closed = False
         self.writable = bool(frm and frm.token)
@@ -108,6 +146,7 @@ class Hub:
         return int(self.options.get(name, INTERVALS[name][0]))
 
     def _add_feed(self, source, interval):
+        self.health[source] = Endpoint(self.interval(interval))
         self.feeds[source] = Feed(self, source, self.interval(interval))
 
     async def start(self):
@@ -139,6 +178,14 @@ class Hub:
         self.world = name
         self.snapshots.clear()
         self.cache.clear()
+        # Replace counters so in-flight replies cannot update the new save.
+        self.health = {
+            key: state
+            if key in ("server", "getSessionInfo")
+            else Endpoint(state.interval)
+            for key, state in self.health.items()
+            if state.scheduled
+        }
         for uid, rec in self.records.items():
             if rec.save:
                 rec.available = False
@@ -160,7 +207,10 @@ class Hub:
                 "Server reachable",
                 rows is not None,
                 platform="binary_sensor",
-                attrs={"recording_profile": recording_profile(self.options)},
+                attrs={
+                    "recording_profile": recording_profile(self.options),
+                    "health_supported": True,
+                },
             )
             self._apply(source, "", {"native": ("Server", props)}, rows is not None)
             return
@@ -205,37 +255,63 @@ class Hub:
             return
         if not self.save:
             return
+        self.cache.pop("layer:" + source, None)
+        if source == "getFactory":
+            self.cache.pop("lines", None)
         if rows is None:
             self.snapshots.pop(source, None)
             self._apply(source, self.save, {}, False)
         else:
-            self.snapshots[source] = rows
-            if source == "getPower":
+            if isinstance(rows, Processed):
+                values = rows.groups
+                rows = rows.rows
+            elif source == "getPower":
                 values = circuits(rows)
             elif source == "getSwitches":
                 values = power_switches(rows, self.writable)
-            elif source == "getProdStats":
-                values = items(rows, self.options)
-            elif source in FACTORY:
-                values = machines(rows, source, self.options, self.writable)
             else:
                 values = {}
+            self.snapshots[source] = rows
             if source not in ("getPipes", "getMapMarkers", "getPlayer"):
                 self._apply(source, self.save, values, True)
-        if source in (*FACTORY, "getPipes") and "getPipes" in self.snapshots:
-            devices = None
-            if all(k in self.snapshots for k in FACTORY):
-                devices = {
-                    ident(m): m for k in FACTORY for m in self.snapshots[k] if ident(m)
-                }
-            self._apply(
-                "getPipes",
-                self.save,
-                networks(self.snapshots["getPipes"], devices),
-                True,
+        if (
+            source in (*FACTORY, "getPipes")
+            and "getPipes" in self.snapshots
+            and (self.pipe_task is None or self.pipe_task.done())
+        ):
+            self.pipe_task = self.entry.async_create_background_task(
+                self.hass, self._update_pipes(), "Satisfactory pipe networks"
             )
         if source in ("getFactory", "getMapMarkers", "getPlayer"):
             self._legacy_map()
+
+    async def _update_pipes(self):
+        """Collapse adjacent poll completions and discard superseded computations."""
+        while not self.closed and "getPipes" in self.snapshots:
+            generation = self.generation
+            pipes = self.snapshots["getPipes"]
+            sources = tuple(self.snapshots.get(k) for k in FACTORY)
+            try:
+                values = await self.hass.async_add_executor_job(
+                    pipe_readings, pipes, sources
+                )
+            except (TypeError, ValueError, KeyError, OverflowError):
+                values = None
+            if self.closed:
+                return
+            if (
+                generation != self.generation
+                or self.snapshots.get("getPipes") is not pipes
+                or any(
+                    self.snapshots.get(k) is not rows
+                    for k, rows in zip(FACTORY, sources, strict=True)
+                )
+            ):
+                continue
+            if values is None:
+                self.health["getPipes"].status = "failed"
+            self._apply("getPipes", self.save, values or {}, values is not None)
+            return
 
     def _legacy_map(self):
         # Keep the v1 map card usable. The new map fetches layers on demand.
@@ -262,6 +338,8 @@ class Hub:
 
     def _apply(self, source, save, groups, success):
         now = monotonic()
+        # Polls only need to reconcile entities belonging to this source and save.
+        known = self.record_ids.setdefault((source, save), set())
         seen = set()
         additions = {}
         for group, (label, metrics) in groups.items():
@@ -288,8 +366,10 @@ class Hub:
         for platform, ids in additions.items():
             if platform in self.adders:
                 self.adders[platform](ids)
-        for uid, rec in list(self.records.items()):
-            if rec.source != source or rec.save != save or uid in seen:
+        for uid in known - seen:
+            rec = self.records.get(uid)
+            if rec is None:
+                known.discard(uid)
                 continue
             if rec.available:
                 rec.available = False
@@ -301,6 +381,8 @@ class Hub:
                 rec.missing_since = now
             elif self.options.get("cleanup", True) and now - rec.missing_since >= 300:
                 remove_stale(self, uid)
+                known.discard(uid)
+        known.update(seen)
 
     def _signal(self, uid):
         if uid in self.entities:
@@ -321,8 +403,9 @@ class Hub:
             timestamp, rows = self.cache.get(endpoint, (0, None))
             if rows is not None and monotonic() - timestamp < seconds:
                 return rows
-            rows = await self.frm.rows(endpoint)
-            if generation != self.generation:
+            rows = await on_demand(self, endpoint, seconds)
+            if self.closed or generation != self.generation:
                 raise APIError("Save changed")
+            self.cache.pop("layer:" + endpoint, None)
             self.cache[endpoint] = (monotonic(), rows)
             return rows

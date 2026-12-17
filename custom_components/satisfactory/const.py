@@ -8,6 +8,50 @@ CONF_VERIFY_SSL = "verify_ssl"
 CONF_RECORDING_PROFILE = "recording_profile"
 RECORDING_PROFILES = ("minimal", "balanced", "detailed")
 DEFAULT_RECORDING_PROFILE = "balanced"
+CONF_CARD_PICKER = "card_picker"
+CONF_PICKER_CARDS = "picker_cards"
+CARD_TYPES = (
+    "server",
+    "alerts",
+    "metric",
+    "trend",
+    "alert-counter",
+    "power",
+    "production",
+    "factory",
+    "map",
+    "storage",
+    "circuit",
+    "item",
+    "resources",
+    "fluids",
+    "planner",
+    "machine",
+    "pipe",
+    "stock",
+    "production-target",
+    "bottleneck",
+    "mini-map",
+    "player",
+    "production-line",
+    "storage-depletion",
+)
+PICKER_LEVELS = {
+    "minimal": CARD_TYPES[:5],
+    "balanced": CARD_TYPES[:12],
+    "full": CARD_TYPES,
+    "custom": (),
+}
+
+
+def picker_cards(options):
+    """Restrict the public module URL to known card types, never entry data."""
+    level = options.get(CONF_CARD_PICKER, "full")
+    if level == "custom":
+        return set(CARD_TYPES).intersection(options.get(CONF_PICKER_CARDS, ()))
+    return set(PICKER_LEVELS.get(level, CARD_TYPES))
+
+
 DEFAULT_PORT = 7777
 DEFAULT_FRM_PORT = 8080
 INTERVALS = {

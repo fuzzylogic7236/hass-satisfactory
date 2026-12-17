@@ -133,6 +133,7 @@ module.exports = async (page, out) => {
     });
     window.setAll(window.full);
   });
+  await card("map").scrollIntoViewIfNeeded();
   await card("map")
     .getByText(/2 visible/)
     .waitFor();

@@ -118,6 +118,7 @@ class MetricEntity(Entity):
             "map_interval",
             "factory_interval",
             "recording_profile",
+            "health_supported",
         }
     )
 
