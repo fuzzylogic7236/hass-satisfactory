@@ -117,12 +117,15 @@ async def test_health_delays_and_recovery(tmp_path):
     hub = make_hub(tmp_path, False)
     hub.native.state.return_value = {"numConnectedPlayers": 0}
     feed = hub.feeds["server"]
-    feed.data = await feed._async_update_data()
-    hub.publish("server")
-    tick = hub.health["server"].last_tick
+    # Use exact ticks on both sides of the whole-second stale threshold.
     with patch(
-        "custom_components.satisfactory.health.monotonic", return_value=tick + 51
-    ):
+        "custom_components.satisfactory.health.monotonic", return_value=100.0
+    ) as clock:
+        feed.data = await feed._async_update_data()
+        hub.publish("server")
+        clock.return_value = 150.0
+        assert snapshot(hub)["server"]["status"] == "ok"
+        clock.return_value = 151.0
         assert snapshot(hub)["server"]["status"] == "stale"
     hub.native.state.side_effect = AuthenticationError("private-token")
     with pytest.raises(UpdateFailed):
