@@ -15,6 +15,7 @@ from .const import (
 )
 from .coordinator import Hub
 from .map_markers import marker_store
+from .peer import sync_loop
 from .recording import register_recording_action
 from .web import register, sync_picker
 
@@ -65,6 +66,10 @@ async def async_setup_entry(hass, entry):
 
     entry.async_on_unload(unregister)
     await hass.config_entries.async_forward_entry_setups(entry, _platforms(hub))
+    if frm and data.get("sync_enabled"):
+        entry.async_create_background_task(
+            hass, sync_loop(hub), "Satisfactory shared data"
+        )
     if frm:
         entry.async_create_background_task(
             hass, hub.feeds["getSessionInfo"].async_refresh(), "First FRM session"

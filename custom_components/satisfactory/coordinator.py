@@ -279,6 +279,7 @@ class Hub:
                     self.world or None,
                     attrs={
                         "active_save": self.save,
+                        "shared_records": True,
                         "controls": self.writable,
                         "map_interval": self.map_interval,
                         "factory_interval": self.interval("factory_interval"),

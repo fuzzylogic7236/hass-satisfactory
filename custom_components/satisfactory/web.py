@@ -22,6 +22,7 @@ from .inventory import get_storage
 from .map_markers import coordinates, game_marker
 from .metrics import number, objects, production_lines
 from .planner import catalog, solve
+from .records import active
 from .resources import resource_grid
 from .routes import transport_routes
 from .validation import vol
@@ -40,7 +41,7 @@ def sync_picker(hass, *, removing=None):
         if not entry.disabled_by and entry.entry_id != removing
     ]
     selected = set().union(*selections) if selections else set(CARD_TYPES)
-    url = "/satisfactory-ui/dashboard.js?v=2.5.0"
+    url = "/satisfactory-ui/dashboard.js?v=2.6.0"
     if selected != set(CARD_TYPES):
         url += "&cards=" + ",".join(sorted(selected))
     key = f"{DOMAIN}.frontend_url"
@@ -328,6 +329,8 @@ async def get_book(hub):
                 "save_marker",
                 "delete_marker",
                 "watch_markers",
+                "places",
+                "edit_place",
             ]
         ),
         vol.Optional("layer"): vol.In(list(LAYERS)),
@@ -358,6 +361,24 @@ async def dashboard_request(hass, connection, msg):
     try:
         if action == "layer":
             result = await get_layer(hub, msg["layer"])
+        elif action in ("places", "edit_place"):
+            if action == "edit_place" and not connection.user.is_admin:
+                connection.send_error(
+                    msg["id"], "unauthorized", "Administrator access required"
+                )
+                return
+            records, _ = await hub.markers.shared(
+                hub,
+                hub.save,
+                generation,
+                change=settings if action == "edit_place" else None,
+            )
+            result = {
+                "records": active(records),
+                "conflicts": sum(len(v) > 1 for v in records.values()),
+                "sync": getattr(hub, "sync_health", {}),
+                "editable": connection.user.is_admin,
+            }
         elif action in ("markers", "save_marker", "delete_marker", "watch_markers"):
             entry, save = msg["entry"], msg["save"]
             signal = f"{DOMAIN}.markers.{entry}.{save}"

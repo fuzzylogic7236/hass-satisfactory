@@ -4,7 +4,9 @@ const path = require("node:path");
 
 module.exports = async (page, out) => {
   await page.setViewportSize({ width: 360, height: 885 });
-  const picked = await page.evaluate(async () => {
+  const { version } = require("../custom_components/satisfactory/manifest.json");
+  const picked = await page.evaluate(async (version) => {
+    const dashboard = "/dashboard.js?v=" + version;
     document.body.replaceChildren();
     document.body.style.cssText =
       "margin:12px;background:#f0f2f5;--card-background-color:#fff;--primary-text-color:#142635;--secondary-text-color:#506472;--divider-color:#d7e0e6;--primary-color:#006899;--warning-color:#985601;--ha-card-border-radius:16px";
@@ -14,7 +16,7 @@ module.exports = async (page, out) => {
         .filter((c) => c.type.startsWith("satisfactory-"))
         .map((c) => c.type)
         .sort();
-    await import("/dashboard.js?v=2.5.0&cards=alerts,server,metric,trend,alert-counter");
+    await import(dashboard + "&cards=alerts,server,metric,trend,alert-counter");
     const minimal = list();
     const hidden = document.createElement("satisfactory-power");
     hidden.setConfig({ hours: 0 });
@@ -22,11 +24,11 @@ module.exports = async (page, out) => {
     document.body.append(hidden);
     const power = !!hidden.shadowRoot.querySelector(".page");
     hidden.remove();
-    await import("/dashboard.js?v=2.5.0&cards=server,player");
+    await import(dashboard + "&cards=server,player");
     const custom = list();
-    await import("/dashboard.js?v=2.5.0&cards=");
+    await import(dashboard + "&cards=");
     const empty = list();
-    await import("/dashboard.js?v=2.5.0");
+    await import(dashboard);
     return {
       minimal,
       custom,
@@ -35,7 +37,7 @@ module.exports = async (page, out) => {
       count: list().length,
       foreign: window.customCards.some((c) => c.type === "unrelated-card"),
     };
-  });
+  }, version);
   assert.deepEqual(picked, {
     minimal: [
       "satisfactory-alert-counter",

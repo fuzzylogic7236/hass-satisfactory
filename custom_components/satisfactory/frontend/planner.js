@@ -1,4 +1,5 @@
 import { el, field, option, note, box, button, fmt, table, svg } from "./ui.js";
+import { sharedPlans } from "./shared.js";
 
 function diagram(book, plan) {
   const labels = book.names;
@@ -290,25 +291,25 @@ export function planner(ctx, pane) {
       }
     }
     const savedList = box("tools");
+    function loadInputs(s) {
+      target.value = s.item;
+      rate.value = s.rate;
+      objective.value = s.objective;
+      miner.value = s.miner;
+      purity.value = s.purity;
+      locked.checked = s.locked;
+      surplus.checked = s.surplus;
+      disabled.clear();
+      for (const k of s.exclude || []) disabled.add(k);
+      drawChoices();
+      run();
+    }
     function showSaved() {
       savedList.replaceChildren(
         ...saved.map((p, i) =>
           box(
             "row",
-            button(p.name, () => {
-              const s = p.settings;
-              target.value = s.item;
-              rate.value = s.rate;
-              objective.value = s.objective;
-              miner.value = s.miner;
-              purity.value = s.purity;
-              locked.checked = s.locked;
-              surplus.checked = s.surplus;
-              disabled.clear();
-              s.exclude.forEach((k) => disabled.add(k));
-              drawChoices();
-              run();
-            }),
+            button(p.name, () => loadInputs(p.settings)),
             button("×", () => {
               if (confirm("Remove saved plan " + p.name + "?")) {
                 saved.splice(i, 1);
@@ -341,6 +342,7 @@ export function planner(ctx, pane) {
       ctx.card.kind ? "" : el("h2", {}, "Production planner"),
       requested && !selected ? note("The configured item is unavailable. Choose another target.") : "",
       savedList,
+      ctx.options.shared_records ? sharedPlans(ctx, saved, loadInputs, settings) : "",
       box(
         "tools",
         field("Target", target),

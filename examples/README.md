@@ -1,6 +1,8 @@
 # Satisfactory dashboard cards
 
-Satisfactory for Home Assistant **v2.5.0** bundles **24 standalone cards** with visual editors. Try the [operations grid](grids/operations.yaml) for FRM or the [native grid](grids/native.yaml) for a server without mods. The [Markdown and Auto-Entities examples](#markdown-and-auto-entities) also work on v2.1.0. All examples work without a control token.
+Satisfactory for Home Assistant **v2.6.0** bundles **24 standalone cards** with visual editors. Try the [operations grid](grids/operations.yaml) for FRM or the [native grid](grids/native.yaml) for a server without mods. The [Markdown and Auto-Entities examples](#markdown-and-auto-entities) also work on v2.1.0. All examples work without a control token.
+
+Use the [Map](standalone/map.yaml) to draw factory areas or select equipment groups. In the [Planner](standalone/planner.yaml), share a preset with your other dashboards. Both work with FRM and no MCP server. If you use Satisfactory MCP, see the [optional sync instructions](https://github.com/fuzzylogic7236/hass-satisfactory/blob/v2.6.0/README.md#optional-satisfactory-mcp-sync) and the [webhook automation example](satisfactory-mcp/ha-alert.yaml).
 
 ## Standalone cards
 

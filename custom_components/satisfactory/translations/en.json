@@ -6,27 +6,35 @@
         "description": "Enter a host without http:// or https://. Leave the password blank for passwordless login. FRM is optional and uses plain HTTP. Only use it on a trusted LAN.",
         "data": {
           "host": "Server address",
+          "sync_host": "MCP HTTPS hostname (without scheme or path)",
+          "frm_token": "FRM token for controls (optional)",
           "port": "Native HTTPS port",
-          "password": "Game client password",
+          "sync_pair": "Paired server identifier",
           "verify_ssl": "Verify the server TLS certificate",
           "frm_enabled": "Enable Ficsit Remote Monitoring",
-          "frm_port": "FRM HTTP port",
-          "frm_token": "FRM token for controls (optional)"
+          "sync_token": "Sync token (separate from the FRM and Hermes tokens)",
+          "password": "Game client password",
+          "sync_enabled": "Sync saved items with Satisfactory MCP",
+          "frm_port": "FRM HTTP port"
         }
       },
       "reconfigure": {
         "title": "Change server settings",
         "description": "Blank credentials keep existing values on the same host. Changing the host clears saved credentials unless you re-enter them.",
         "data": {
-          "host": "Server address",
-          "port": "Native HTTPS port",
-          "password": "Game client password",
-          "verify_ssl": "Verify the server TLS certificate",
           "frm_enabled": "Enable Ficsit Remote Monitoring",
+          "sync_pair": "Paired server identifier",
+          "password": "Game client password",
           "frm_port": "FRM HTTP port",
+          "port": "Native HTTPS port",
+          "verify_ssl": "Verify the server TLS certificate",
+          "sync_token": "Sync token (separate from the FRM and Hermes tokens)",
           "frm_token": "FRM token for controls (optional)",
+          "sync_host": "MCP HTTPS hostname (without scheme or path)",
           "clear_password": "Clear stored game password",
-          "clear_frm_token": "Remove FRM control token"
+          "clear_frm_token": "Remove FRM control token",
+          "host": "Server address",
+          "sync_enabled": "Sync saved items with Satisfactory MCP"
         }
       }
     },
@@ -34,7 +42,8 @@
       "invalid_host": "Enter a hostname or IP address without a scheme, port or path. Put the port in its own field.",
       "same_port": "Use the FRM HTTP port, usually 8080, separately from the native HTTPS port.",
       "cannot_connect": "Cannot reach the native HTTPS API. Check the hostname, port and certificate.",
-      "invalid_auth": "The game server rejected the credentials."
+      "invalid_auth": "The game server rejected the credentials.",
+      "invalid_sync": "Enable FRM and enter the MCP hostname, pairing identifier and sync token. Enter the token again when changing hosts."
     },
     "abort": {
       "already_configured": "This server is already configured.",

@@ -93,7 +93,30 @@ class SatisfactoryConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 for key in (CONF_PASSWORD, CONF_FRM_TOKEN):
                     if not submitted.get(key):
                         data[key] = ""
-            if not valid_host(host):
+            peer = data.get("sync_host", "").strip()
+            data["sync_host"] = peer
+            data["sync_pair"] = data.get("sync_pair", "").strip()
+            unchanged = (
+                peer == old.get("sync_host")
+                and data["sync_pair"] == old.get("sync_pair")
+                and host == old.get(CONF_HOST)
+            )
+            data["sync_token"] = (
+                (
+                    data.get("sync_token")
+                    or (old.get("sync_token", "") if unchanged else "")
+                )
+                if data.get("sync_enabled")
+                else ""
+            )
+            if data.get("sync_enabled") and (
+                not data.get(CONF_FRM_ENABLED)
+                or not valid_host(peer)
+                or not data["sync_pair"]
+                or len(data["sync_token"]) < 32
+            ):
+                errors["base"] = "invalid_sync"
+            elif not valid_host(host):
                 errors[CONF_HOST] = "invalid_host"
             elif (
                 data.get(CONF_FRM_ENABLED)
@@ -133,6 +156,10 @@ class SatisfactoryConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required(CONF_FRM_ENABLED, default=False): bool,
             vol.Required(CONF_FRM_PORT, default=DEFAULT_FRM_PORT): cv.port,
             vol.Optional(CONF_FRM_TOKEN): SECRET,
+            vol.Optional("sync_enabled", default=False): bool,
+            vol.Optional("sync_host"): str,
+            vol.Optional("sync_pair"): str,
+            vol.Optional("sync_token"): SECRET,
         }
         if entry:
             fields.update(
@@ -144,7 +171,7 @@ class SatisfactoryConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         values = {
             k: v
             for k, v in (submitted or old).items()
-            if k not in (CONF_PASSWORD, CONF_FRM_TOKEN)
+            if k not in (CONF_PASSWORD, CONF_FRM_TOKEN, "sync_token")
         }
         return self.async_show_form(
             step_id=step,

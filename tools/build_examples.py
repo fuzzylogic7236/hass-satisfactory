@@ -63,6 +63,7 @@ if __name__ == "__main__":
             *sorted((EXAMPLES / "standalone").glob("*.yaml")),
             *sorted((EXAMPLES / "grids").glob("*.yaml")),
             *sorted((EXAMPLES / "cards").glob("*.yaml")),
+            *sorted((EXAMPLES / "satisfactory-mcp").glob("*.yaml")),
         ]:
             archive.write(path, path.relative_to(EXAMPLES).as_posix())
     print(f"Built {target}, {native} and {output}")

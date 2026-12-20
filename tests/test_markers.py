@@ -209,3 +209,38 @@ async def test_marker_ping_limits_and_frm_rejection(tmp_path):
     with pytest.raises(APIError, match="player"):
         await client.ping(**point)
     client.write.assert_awaited_once_with("createPing", point)
+
+
+@pytest.mark.asyncio
+async def test_optional_mcp_sync_isolated_from_game_control(tmp_path):
+    from custom_components.satisfactory.records import edit, merge
+
+    hass = HomeAssistant(str(tmp_path))
+    hub = setup(hass)
+    admin = connection()
+    reader = connection(False)
+    baseline = await call(hass, admin, "save_marker", SAMPLE)
+    key = baseline["id"]
+    state, _ = await hub.markers.shared(hub, "desert", 0)
+    remote, _ = edit(state, "mcp", "marker", None, key, [state[key][0]["clock"]])
+    await call(hass, admin, "save_marker", dict(baseline["markers"][0], name="Moved"))
+    combined, changed = await hub.markers.shared(hub, "desert", 0, remote=remote)
+    assert changed and len(combined[key]) == 2
+    assert (await call(hass, reader, "places"))["conflicts"] == 1
+    fixed, _ = edit(
+        combined, "mcp", "marker", None, key, [v["clock"] for v in combined[key]], True
+    )
+    resolved, _ = await hub.markers.shared(hub, "desert", 0, remote=fixed)
+    assert resolved == merge(resolved, remote)
+    assert not (await call(hass, reader))["markers"]
+    group = {"kind": "group", "value": {"name": "North", "ids": ["a", "b"]}}
+    await call(hass, reader, "edit_place", group, error="unauthorized")
+    assert (await call(hass, admin, "edit_place", group))["records"][0]["ids"] == [
+        "a",
+        "b",
+    ]
+    assert not hub.frm.method_calls
+    hub = setup(hass)
+    assert (await call(hass, reader, "places"))["records"][0]["name"] == "North"
+    hub.save = "other"
+    assert not (await call(hass, reader, "places", save="other"))["records"]

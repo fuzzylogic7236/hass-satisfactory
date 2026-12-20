@@ -1,0 +1,20 @@
+alias: Satisfactory MCP notifications
+description: Local alerts and briefings for this Home Assistant installation
+triggers:
+  - trigger: webhook
+    webhook_id: !secret satisfactory_mcp_webhook
+    local_only: true
+    allowed_methods: [POST]
+actions:
+  - action: persistent_notification.create
+    data:
+      title: "Satisfactory · {{ trigger.json.save }}"
+      message: >-
+        {% if trigger.json.period is defined %}
+          {{ trigger.json.period | title }} briefing available.
+          {{ trigger.json.incidents | length }} incident groups.
+        {% else %}
+          {{ trigger.json.state | title }} · {{ trigger.json.label }}
+          {{ trigger.json.message }}
+        {% endif %}
+mode: queued

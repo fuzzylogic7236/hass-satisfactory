@@ -1,5 +1,6 @@
 import { el, box, button, option, fmt, note } from "./ui.js";
 import { mapMarkers } from "./markers.js";
+import { editor } from "./shared.js";
 import { readSnapshot } from "./resources.js";
 import { beltColor, drawRoute, flowOverlay, lineDistance, routeDetails } from "./transport.js";
 
@@ -120,6 +121,14 @@ export function factoryMap(ctx, pane) {
       canvas.scrollIntoView({ block: "nearest" });
     },
   });
+  const places = !mini && ctx.options.shared_records
+    ? editor(ctx, redraw, ([a, b]) => {
+        x = a;
+        y = b;
+        zoom = Math.max(zoom, 8);
+        redraw();
+      })
+    : null;
   function redraw() {
     if (!paint && !stopped) paint = requestAnimationFrame(draw);
   }
@@ -177,6 +186,7 @@ export function factoryMap(ctx, pane) {
       c.drawImage(terrain, left, top, size * scale(), size * scale());
       c.globalAlpha = 1;
     }
+    places?.draw(c, screen);
     const distance = 10 ** Math.floor(Math.log10(250 / scale()));
     c.strokeStyle = "rgba(189,217,233,.12)";
     c.beginPath();
@@ -281,7 +291,7 @@ export function factoryMap(ctx, pane) {
           c.fillText(obj.name, labelX, labelY);
           mask?.rect(labelX - 2, labelY - 12, labelWidth + 4, 16);
         }
-        if (selected === obj && !isMarker) {
+        if ((selected === obj || places?.selected(obj.id)) && !isMarker) {
           c.strokeStyle = "#ffb956";
           c.beginPath();
           c.arc(a, b, 9, 0, Math.PI * 2);
@@ -347,6 +357,7 @@ export function factoryMap(ctx, pane) {
         }
       }
     }
+    if (places?.pick(world(a, b), hit)) return;
     showDetails(hit?.obj || { name: "Location", p: world(a, b).map(Math.round) }, hit?.layer);
     redraw();
   }
@@ -644,6 +655,7 @@ export function factoryMap(ctx, pane) {
       );
     }
   }
+  if (places) frame.append(places.frame);
   frame.append(viewport, info, status);
   pane.append(frame);
   const observer = new ResizeObserver(redraw);
@@ -690,6 +702,7 @@ export function factoryMap(ctx, pane) {
     stopped = true;
     terrainRequest.abort();
     directory.dispose();
+    places?.dispose();
     observer.disconnect();
     view.disconnect();
     clearInterval(timer);

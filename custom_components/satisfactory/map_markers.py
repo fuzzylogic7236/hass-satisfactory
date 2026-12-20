@@ -10,6 +10,7 @@ from homeassistant.helpers.storage import Store
 
 from .api import APIError
 from .const import DOMAIN
+from .records import active, edit, merge
 
 COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
@@ -128,7 +129,28 @@ class MarkerBook:
                     del rows[uid]
                 else:
                     rows[uid] = {**_marker(settings), "id": uid, "version": revision}
-                data = {**self.data, save: {"rows": rows, "revision": revision}}
+                shared = journal(world)
+                exists = shared.get(uid, [])
+                if len(exists) > 1:
+                    raise APIError("Resolve sync conflict before editing")
+                val = None if action == "delete_marker" else _marker(settings)
+                if exists:
+                    shared, _ = edit(
+                        shared, "ha", "marker", val, uid, [exists[0]["clock"]]
+                    )
+                else:
+                    shared[uid] = [
+                        {
+                            "kind": "marker",
+                            "value": val,
+                            "origin": "ha",
+                            "clock": [1, 0],
+                        }
+                    ]
+                data = {
+                    **self.data,
+                    save: {"rows": rows, "revision": revision, "shared": shared},
+                }
                 await self.store.async_save(data)
                 self.data = data
             return {
@@ -137,3 +159,60 @@ class MarkerBook:
                 "id": uid,
                 "icons": self.icons,
             }
+
+    async def shared(self, hub, save, generation, *, remote=None, change=None):
+        async with self.lock:
+            if self.data is None:
+                self.data = await self.store.async_load() or {}
+            if (
+                hub.closed
+                or not save
+                or hub.save != save
+                or generation != hub.generation
+            ):
+                raise APIError("Save changed")
+            world = self.data.get(save, {})
+            old = journal(world)
+            new = old
+            if remote is not None:
+                new = merge(old, remote)
+            if change is not None:
+                if change["kind"] == "marker":
+                    raise ValueError("Edit markers on the map")
+                new, _ = edit(
+                    old,
+                    "ha",
+                    change["kind"],
+                    change.get("value"),
+                    change.get("id"),
+                    change.get("version"),
+                )
+            if new != old:
+                revision = world.get("revision", 0) + 1
+                rows = {}
+                for item in active(new, "marker"):
+                    uid = item["id"]
+                    rows[uid] = dict(_marker(item), id=uid, version=revision)
+                data = {
+                    **self.data,
+                    save: {"rows": rows, "revision": revision, "shared": new},
+                }
+                await self.store.async_save(data)
+                self.data = data
+            return new, new != old
+
+
+def journal(world):
+    if "shared" in world:
+        return world["shared"].copy()
+    return {
+        uid: [
+            {
+                "clock": [max(1, row["version"]), 0],
+                "origin": "ha",
+                "kind": "marker",
+                "value": _marker(row),
+            }
+        ]
+        for uid, row in world.get("rows", {}).items()
+    }

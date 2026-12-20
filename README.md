@@ -10,7 +10,9 @@ Connect a dedicated server through its native HTTPS API. **Ficsit Remote Monitor
 
 The integration domain is `satisfactory`. It uses local polling and connects to one host per configuration entry. Add another entry for another server.
 
-**New in v2.5.0** · Compare [native trends](examples/grids/history.yaml), spot [production drops and lasting deficits](#production-monitoring) with FRM and smooth storage forecasts. The optional [automation pack](#automation-blueprints) includes seven blueprints for lighting, voice, Home Assistant alerts and phone actions. Existing dashboards and card picker levels still work.
+**New in v2.6.0** · Draw factory areas, group equipment and share planner presets across Home Assistant dashboards. You can also [pair with Satisfactory MCP](#optional-satisfactory-mcp-sync) to sync saved items. Sync is off by default.
+
+Compare [native trends](examples/grids/history.yaml), spot [production drops and lasting deficits](#production-monitoring) with FRM and smooth storage forecasts. The optional [automation pack](#automation-blueprints) includes seven blueprints for lighting, voice, Home Assistant alerts and phone actions.
 
 ## Install or upgrade
 
@@ -23,6 +25,20 @@ Use Home Assistant 2025.6 or newer. Choose **one** installation method.
 Restart Home Assistant and reload the browser. HACS and Marketplace download the version published to GitHub. Local changes are available immediately through the manual method.
 
 **Upgrading from 1.x** — Back up your configuration, update the integration files and restart. Keep your existing configuration entry. Native sensor IDs are unchanged. The first observed matching world inherits the previous grid, fuse, factory count and map IDs. Existing controllable power switches migrate when controls are enabled. Other saves use independent IDs. Keep any manually installed legacy card resource only for dashboards that still use it.
+
+## Optional Satisfactory MCP sync
+
+With FRM enabled, administrators can share saved items in Home Assistant without an MCP server. In **Map → Factory areas and equipment groups**, draw a polygon and optionally set an altitude range in centimetres. A group holds the exact equipment IDs selected on the map. In **Planner → Shared inputs**, share the current inputs or copy a selected local preset. Private pins and other local presets stay in that browser.
+
+To pair with Satisfactory MCP v1.0.0-rc.1, first back up Home Assistant including `.storage`. Update Satisfactory to v2.6.0 through HACS, restart Home Assistant and refresh the frontend. Keep the current Satisfactory configuration entry.
+
+1. Ensure both services use the same Satisfactory hostname and native port and have FRM enabled. The game control token is optional. Sync only exchanges saved objects for the loaded save.
+2. If the MCP HTTPS server uses a private CA, put the verified **public** root PEM in `/config/ssl/satisfactory-mcp-ca.crt`. The integration loads it for this connection only. Restart or reload the entry after changing it.
+3. In the MCP guest's private console, run `factory-setup --pair`. Under **Settings → Devices & services → Satisfactory → Reconfigure**, enable sync and enter the displayed MCP hostname, paired server identifier and sync token. Use one HA entry per peer. Keep tokens out of dashboards and chat.
+4. Review the first merge in **MCP → Approvals**. The dashboards sync about every 30 seconds after approval. Each new save needs an initial review. Independent edits merge on reconnect. Conflicting versions, including deletions, stay out of use until you choose a version in **Approvals**.
+5. To disconnect, uncheck sync and run `factory-setup --unpair` in the MCP guest. Both copies stay in place. Restore matching files and HA storage together if rolling back to v2.5.0.
+
+The dashboards exchange shared markers, polygons, groups and planner inputs. Each keeps its own credentials, history, permissions, automation settings and alerts. Pairing cannot send game commands. The optional [webhook automation](examples/satisfactory-mcp/ha-alert.yaml) receives notifications separately. Use a long random `satisfactory_mcp_webhook` secret in `secrets.yaml`, then configure the HTTPS webhook in the MCP console and enable delivery in MCP Settings.
 
 ## Connect the server
 
