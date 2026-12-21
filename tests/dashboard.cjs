@@ -81,6 +81,16 @@ async function test() {
         fetchWithAuth: async () => ({ ok: false }),
         callWS: async (msg) => {
           window.calls.push(msg);
+          if (msg.action === "archive") {
+            const {op, metric}=msg.settings;
+            const rows = {
+              player_history:[{name:"Aster",player:"id",seconds:4500,sessions:1,last_seen:18000}],
+              player_sessions:[{name:"Aster",started:13500,seen:18000,seconds:4500,reason:"offline"}],
+              player_activity:[{x:0,y:0,n:5}],
+              world_timeline:[{t:18000,kind:"research",subject:"Steel",detail:{}}],
+            }[op] || (metric?[{t:10000,value:10,low:8,high:11,samples:4},{t:10180,value:20,samples:3}]:["server/native/numConnectedPlayers"]);
+            return {rows,areas:[],pending:0,average:15,previous:12,last_write:18000};
+          }
           if (msg.action === "storage") {
             const stock = [
               "Iron Plate",
@@ -244,6 +254,7 @@ async function test() {
       window.frm = () => {
         add("getSessionInfo", "session", "Session", "world", "Dune Factory", {
           active_save: "a",
+          archive: true,
           map_interval: 5,
           factory_interval: 60,
           machines: true,
@@ -327,6 +338,16 @@ async function test() {
     const nav = (name) => page.locator("nav button").getByText(name, { exact: true }).click();
     await page.getByRole("button", { name: "Grid 0", exact: true }).waitFor();
     await page.screenshot({ path: path.join(out, "overview.png") });
+    await nav("History");
+    await page.getByText("15 average").waitFor();
+    const historyView = page.locator(".archive select").first();
+    await historyView.selectOption("player_history");
+    await page.getByText("offline",{exact:true}).waitFor();
+    await page.screenshot({path:path.join(out,"archive.png")});
+    await historyView.selectOption("player_activity");
+    await page.locator(".archive canvas").waitFor();
+    await historyView.selectOption("world_timeline");
+    await page.getByText("Steel",{exact:true}).waitFor();
     await nav("Power");
     await page.getByText("-80", { exact: true }).waitFor();
     assert.equal(await page.getByText("15 min", { exact: true }).count(), 3);

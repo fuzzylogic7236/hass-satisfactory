@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import FRMClient, ServerClient
+from .archive import load_archive
 from .const import (
     CONF_FRM_ENABLED,
     CONF_FRM_PORT,
@@ -54,6 +55,10 @@ async def async_setup_entry(hass, entry):
             data.get(CONF_FRM_TOKEN, ""),
         )
     hub = Hub(hass, entry, native, frm)
+    if frm:
+        hub.archive = await hass.async_add_executor_job(
+            load_archive, hass.config.config_dir, data["host"], data["port"]
+        )
     await hub.start()
     entry.runtime_data = hub
     hass.data[DOMAIN][entry.entry_id] = hub

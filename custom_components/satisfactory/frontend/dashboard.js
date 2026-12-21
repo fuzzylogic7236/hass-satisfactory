@@ -1,4 +1,5 @@
 import { el, box, button, note, fmt, css, option, table, svg, moreInfo } from "./ui.js";
+import { archive } from "./archive.js";
 import { factoryMap } from "./map.js";
 import { planner } from "./planner.js";
 import { resources } from "./resources.js";
@@ -1093,6 +1094,7 @@ class Operations extends HTMLElement {
           "Planner",
         ]
       : ["Overview"];
+    if (save && world?.attributes.archive && this.hass.user?.is_admin) pages.push("History");
     if (!pages.includes(this.page)) this.page = "Overview";
     const status = active(server)
       ? index.summary.some(
@@ -1110,6 +1112,7 @@ class Operations extends HTMLElement {
         : "",
       active(server),
       !!world?.attributes.controls,
+      !!world?.attributes.archive,
       !!world?.attributes.machines,
       !!this.preview,
       world?.attributes.map_interval,
@@ -1274,6 +1277,7 @@ class Operations extends HTMLElement {
     } else if (
       [
         "map",
+        "history",
         "planner",
         "resources",
         "storage",
@@ -1294,6 +1298,7 @@ class Operations extends HTMLElement {
           })?.();
       this.dispose = {
         map: factoryMap,
+        history: archive,
         planner,
         resources,
         storage,

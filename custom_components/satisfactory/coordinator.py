@@ -123,6 +123,7 @@ class Hub:
         self.options = entry.options
         self.save = ""
         self.generation = 0
+        self.archive = None
         self.world = ""
         self.cache = {}
         self.locks = {}
@@ -280,6 +281,7 @@ class Hub:
                     attrs={
                         "active_save": self.save,
                         "shared_records": True,
+                        "archive": bool(self.archive),
                         "controls": self.writable,
                         "map_interval": self.map_interval,
                         "factory_interval": self.interval("factory_interval"),

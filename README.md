@@ -10,7 +10,7 @@ Connect a dedicated server through its native HTTPS API. **Ficsit Remote Monitor
 
 The integration domain is `satisfactory`. It uses local polling and connects to one host per configuration entry. Add another entry for another server.
 
-**New in v2.6.0** · Draw factory areas, group equipment and share planner presets across Home Assistant dashboards. You can also [pair with Satisfactory MCP](#optional-satisfactory-mcp-sync) to sync saved items. Sync is off by default.
+**New in v2.7.0** · Explore [factory and player history](#postgresql-history-in-operations) in Operations with a compatible Satisfactory MCP archive. The optional read-only connection works independently of Recorder and [shared item sync](#optional-satisfactory-mcp-sync).
 
 Compare [native trends](examples/grids/history.yaml), spot [production drops and lasting deficits](#production-monitoring) with FRM and smooth storage forecasts. The optional [automation pack](#automation-blueprints) includes seven blueprints for lighting, voice, Home Assistant alerts and phone actions.
 
@@ -26,11 +26,30 @@ Restart Home Assistant and reload the browser. HACS and Marketplace download the
 
 **Upgrading from 1.x** — Back up your configuration, update the integration files and restart. Keep your existing configuration entry. Native sensor IDs are unchanged. The first observed matching world inherits the previous grid, fuse, factory count and map IDs. Existing controllable power switches migrate when controls are enabled. Other saves use independent IDs. Keep any manually installed legacy card resource only for dashboards that still use it.
 
+## PostgreSQL history in Operations
+
+Version 2.7 adds **Operations → History** for administrators with a configured Satisfactory MCP archive. Choose a period, optionally set an end time, and select a view. Metrics include the previous period and recorded extremes. Inventory projections use up to an hour of recent readings and stop when samples are missing. Player heatmaps use the same world coordinates as the live map. Areas are the saved areas and equipment groups on the MCP service. Edits only synchronize when you separately enable pairing.
+
+The MCP collector writes independently of Home Assistant. Recorder and existing HA cards keep working with their current settings. Paused worlds omit factory readings. Sessions are estimates from FRM online observations, scoped to one world and character actor. A respawn or name change can split a player’s history. Heatmaps count observations over the last 90 days. They cannot attribute construction or outages to a player.
+
+For a private installation, save a separate read-only archive token on the backend in `/config/satisfactory_history.json`. Match each lowercase game host and native port to an HTTPS MCP hostname and its token. The file must be readable by HA Core. Use restrictive permissions. Keep it out of www, dashboards and source control.
+
+```json
+{
+  "game.example.net:7777": {
+    "host": "monitor.example.net",
+    "token": "REPLACE_WITH_THE_PRIVATE_HISTORY_TOKEN"
+  }
+}
+```
+
+For a private CA place only the verified public root at `/config/ssl/satisfactory-mcp-ca.crt`. Reload the integration and refresh the browser. The history connection has its own endpoint and credential. It grants no commands or shared edits. Remove the matching entry and reload to disable it. Keep backups of the private file and the public certificate when changing hosts.
+
 ## Optional Satisfactory MCP sync
 
 With FRM enabled, administrators can share saved items in Home Assistant without an MCP server. In **Map → Factory areas and equipment groups**, draw a polygon and optionally set an altitude range in centimetres. A group holds the exact equipment IDs selected on the map. In **Planner → Shared inputs**, share the current inputs or copy a selected local preset. Private pins and other local presets stay in that browser.
 
-To pair with Satisfactory MCP v1.0.0-rc.1, first back up Home Assistant including `.storage`. Update Satisfactory to v2.6.0 through HACS, restart Home Assistant and refresh the frontend. Keep the current Satisfactory configuration entry.
+To pair with Satisfactory MCP, first back up Home Assistant including `.storage`. Update Satisfactory through HACS, restart Home Assistant and refresh the frontend. Keep the current Satisfactory configuration entry.
 
 1. Ensure both services use the same Satisfactory hostname and native port and have FRM enabled. The game control token is optional. Sync only exchanges saved objects for the loaded save.
 2. If the MCP HTTPS server uses a private CA, put the verified **public** root PEM in `/config/ssl/satisfactory-mcp-ca.crt`. The integration loads it for this connection only. Restart or reload the entry after changing it.

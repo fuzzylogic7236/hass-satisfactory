@@ -97,6 +97,24 @@ async def call(
     return client.send_result.call_args.args[-1]
 
 
+@pytest.mark.asyncio
+async def test_history_is_admin_only_and_save_scoped(tmp_path, monkeypatch):
+    from custom_components.satisfactory.archive import load_archive
+
+    hass = HomeAssistant(str(tmp_path))
+    hub = setup(hass)
+    hub.archive = load_archive(tmp_path, "test", 7777)
+    assert hub.archive is None
+    await call(hass, connection(), "archive", error="invalid_request")
+    read = AsyncMock(return_value={"rows": [1]})
+    monkeypatch.setattr("custom_components.satisfactory.web.read_archive", read)
+    await call(hass, connection(False), "archive", error="unauthorized")
+    await call(hass, connection(), "archive", save="other", error="unavailable")
+    read.assert_not_awaited()
+    assert await call(hass, connection(), "archive", {"op": "keys"}) == {"rows": [1]}
+    read.assert_awaited_once_with(hub, {"op": "keys"})
+
+
 SAMPLE = {
     "name": " Oil coast ",
     "description": "Refinery 2",

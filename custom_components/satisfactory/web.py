@@ -16,6 +16,7 @@ from homeassistant.helpers.dispatcher import (
 )
 
 from .api import APIError
+from .archive import read_archive
 from .const import CARD_TYPES, DOMAIN, LAYERS, MOVING, picker_cards
 from .health import snapshot
 from .inventory import get_storage
@@ -41,7 +42,7 @@ def sync_picker(hass, *, removing=None):
         if not entry.disabled_by and entry.entry_id != removing
     ]
     selected = set().union(*selections) if selections else set(CARD_TYPES)
-    url = "/satisfactory-ui/dashboard.js?v=2.6.0"
+    url = "/satisfactory-ui/dashboard.js?v=2.7.0"
     if selected != set(CARD_TYPES):
         url += "&cards=" + ",".join(sorted(selected))
     key = f"{DOMAIN}.frontend_url"
@@ -331,6 +332,7 @@ async def get_book(hub):
                 "watch_markers",
                 "places",
                 "edit_place",
+                "archive",
             ]
         ),
         vol.Optional("layer"): vol.In(list(LAYERS)),
@@ -359,7 +361,14 @@ async def dashboard_request(hass, connection, msg):
     settings = msg.get("settings", {})
     generation = hub.generation
     try:
-        if action == "layer":
+        if action == "archive":
+            if not connection.user.is_admin:
+                connection.send_error(
+                    msg["id"], "unauthorized", "History requires administrator access."
+                )
+                return
+            result = await read_archive(hub, settings)
+        elif action == "layer":
             result = await get_layer(hub, msg["layer"])
         elif action in ("places", "edit_place"):
             if action == "edit_place" and not connection.user.is_admin:
